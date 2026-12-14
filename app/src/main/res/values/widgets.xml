@@ -1,0 +1,8 @@
+<resources>
+<string name="widget_quick">New note</string>
+<string name="widget_pinned">Pinned note</string>
+<string name="widget_latest">Notes</string>
+<string name="widget_upcoming">Reminders</string>
+<string name="widget_today">Today</string>
+<string name="widget_checklist">Checklist</string>
+</resources>

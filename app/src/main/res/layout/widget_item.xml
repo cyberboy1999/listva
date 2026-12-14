@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal">
+    <TextView android:id="@+id/widget_action" android:layout_width="48dp"
+        android:layout_height="match_parent" android:textSize="23sp"
+        android:gravity="center" android:visibility="gone" />
+    <TextView android:id="@+id/widget_item" android:layout_width="0dp"
+        android:layout_weight="1" android:layout_height="match_parent"
+        android:ellipsize="end" android:maxLines="2" android:textSize="14sp"
+        android:paddingHorizontal="16dp" android:gravity="center_vertical"/>
+</LinearLayout>

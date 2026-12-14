@@ -1,0 +1,7 @@
+<resources>
+<string name="app_name">Listva</string>
+<color name="amber">#AF501B</color>
+<style name="Listva" parent="android:style/Theme.Material.Light.NoActionBar">
+<item name="android:windowSplashScreenBackground">@color/amber</item>
+<item name="android:windowSplashScreenAnimatedIcon">@mipmap/leaf</item>
+</style></resources>

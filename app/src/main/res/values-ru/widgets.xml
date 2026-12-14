@@ -1,0 +1,8 @@
+<resources>
+<string name="widget_quick">Новая заметка</string>
+<string name="widget_pinned">Закреплённая заметка</string>
+<string name="widget_latest">Заметки</string>
+<string name="widget_upcoming">Напоминания</string>
+<string name="widget_today">Сегодня</string>
+<string name="widget_checklist">Чек-лист</string>
+</resources>

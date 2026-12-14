@@ -19,9 +19,17 @@ android {
     buildFeatures { compose=true }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget="17" }
+    val pass=rootProject.file("private/key.properties.secret")
+    if(pass.exists()) signingConfigs.create("localTest"){
+        storeFile=rootProject.file("private/test.jks")
+        storePassword=pass.readText().trim()
+        keyAlias="listva"
+        keyPassword=storePassword
+    }
     buildTypes {
         debug { applicationIdSuffix=".debug" }
         release {
+            signingConfig=signingConfigs.findByName("localTest")
             isMinifyEnabled=true
             isShrinkResources=true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -42,7 +50,12 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }
+
+
