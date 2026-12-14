@@ -1,0 +1,191 @@
+package dev.listva
+
+import android.app.Application
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.*
+import androidx.activity.compose.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class MainActivity:ComponentActivity(){
+    private val model by viewModels<Library>()
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        enableEdgeToEdge()
+        if(state==null) route(intent)
+        setContent { App(model) }
+    }
+    override fun onNewIntent(intent:Intent){ super.onNewIntent(intent); route(intent) }
+    private fun route(i:Intent){
+        when {
+            i.action==Intent.ACTION_SEND -> i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let{model.open(Note(body=it))}
+            i.getBooleanExtra("new",false) -> model.open(Note())
+            else -> i.getStringExtra("id")?.let(model::load)
+        }
+    }
+    override fun onResume(){super.onResume();restoreAlarms(this)}
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class Library(val app:Application):AndroidViewModel(app){
+    private val dao=db(app).dao()
+    val query=MutableStateFlow("")
+    val rows=query.map(::tokens).distinctUntilChanged().flatMapLatest{
+        if(it.isEmpty()) dao.watch() else dao.search(it)
+    }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
+    var draft by mutableStateOf<Note?>(null)
+    var error by mutableStateOf(false)
+    private var original:Note?=null
+    private val undo=ArrayDeque<Note>()
+    private val redo=ArrayDeque<Note>()
+    private val queue=Channel<suspend ()->Unit>(Channel.UNLIMITED)
+    init {
+        CoroutineScope(Dispatchers.IO).launch {
+            for(job in queue) try {job()} catch(e:Exception){ withContext(Dispatchers.Main){error=true} }
+        }
+    }
+    override fun onCleared(){queue.close()}
+    fun load(id:String){viewModelScope.launch{dao.get(id)?.let{ open(it) }}}
+    fun open(n:Note,save:Boolean=false){
+        original=n
+        undo.clear();redo.clear()
+        draft=n
+        if(save) store(n)
+    }
+    fun close(){ draft=null }
+    fun edit(n:Note){
+        val prev=draft ?: return
+        if(prev==n || prev.id!=n.id)return
+        undo.addLast(prev)
+        if(undo.size>80)undo.removeFirst()
+        redo.clear()
+        applyEdit(n)
+    }
+    fun backEdit(forward:Boolean){
+        val source=if(forward)redo else undo
+        val target=if(forward)undo else redo
+        if(source.isEmpty())return
+        target.addLast(draft?:return)
+        applyEdit(source.removeLast())
+    }
+    private fun applyEdit(n:Note){
+        val start=original?:return
+        val history=if(start.body.isBlank() && start.title.isBlank() && start.media=="[]") start.history else
+            Json.encodeToString((listOf(start.copy(history="[]"))+versions(start)).take(15))
+        draft=runCatching { n.copy(history=history,modified=System.currentTimeMillis()).fitForStorage() }.getOrElse { error=true; return }
+        store(draft!!)
+    }
+    fun store(n:Note){
+        queue.trySend {
+            val old=dao.get(n.id)
+            dao.put(n)
+            if(old?.due!=n.due || old.done!=n.done || old.status!=n.status || old.repeatRule!=n.repeatRule)
+                schedule(app,n)
+        }
+    }
+    fun purge(n:Note){queue.trySend{dao.remove(n.id);schedule(app,n)}}
+}
+fun versions(n:Note):List<Note> = runCatching {Json.decodeFromString<List<Note>>(n.history)}.getOrDefault(emptyList())
+
+@Composable
+fun App(vm:Library){
+    val ctx=LocalContext.current
+    val prefs=remember{ctx.getSharedPreferences("ui",0)}
+    var theme by remember{mutableIntStateOf(prefs.getInt("theme",0))}
+    var grid by remember{mutableStateOf(prefs.getBoolean("grid",true))}
+    var scale by remember{mutableFloatStateOf(prefs.getFloat("scale",1f))}
+    var accent by remember{mutableIntStateOf(prefs.getInt("accent",0))}
+    val dark=theme>=2 || theme==0 && isSystemInDarkTheme()
+    val primary=if(dark)listOf(0xffffb683,0xff89dbc2,0xffb7bcff) else listOf(0xff9e4611,0xff166554,0xff4a4b9e)
+    val colors=if(accent==3) {
+        if(dark)dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    }else if(dark)darkColorScheme(primary=Color(primary[accent]),onPrimary=Color.Black,
+        surface=Color(0xff202022),onSurface=Color(0xfff5f2ee),background=Color(0xff141416),
+        primaryContainer=Color(0xff393637),onPrimaryContainer=Color.White)
+    else lightColorScheme(primary=Color(primary[accent]),surface=Color(0xfffffefc),background=Color(0xfff5f4f0),
+        onSurface=Color(0xff242423),primaryContainer=Color(0xffffe3cb),onPrimaryContainer=Color(0xff482306))
+    val density=LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density,density.fontScale*scale)){
+        MaterialTheme(colorScheme=if(theme==3)colors.copy(background=Color.Black,surface=Color(0xff101010)) else colors){
+            SideEffect { WindowCompatHelper(ctx as MainActivity,dark) }
+            LockGate {
+                var tab by rememberSaveable{mutableIntStateOf(0)}
+                val labels=listOf(tr("Заметки","Notes"),tr("Сегодня","Today"),tr("Задачи","Tasks"),tr("Календарь","Calendar"),tr("Настройки","Settings"))
+                val icons=listOf(Icons.Default.Edit,Icons.Default.CheckCircle,Icons.Default.Notifications,Icons.Default.DateRange,Icons.Default.Settings)
+                val notes by vm.rows.collectAsState()
+                val draft=vm.draft
+                BackHandler(draft!=null || tab!=0){if(draft!=null)vm.close() else tab=0}
+                Scaffold(Modifier.imePadding(),bottomBar={
+                    if(draft==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface){
+                        labels.forEachIndexed{i,label->NavigationBarItem(tab==i,{tab=i;vm.query.value=""},
+                            {Icon(icons[i],label)},label={Text(label,fontSize=10.sp,maxLines=1)},alwaysShowLabel=false,
+                            colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primary.copy(alpha=.12f),selectedIconColor=colors.primary))}
+                    }
+                },floatingActionButton={
+                    if(draft==null && tab<3) FloatingActionButton({
+                        vm.open(Note(due=if(tab==0)0L else System.currentTimeMillis()+3600000),tab!=0)
+                    },containerColor=colors.primary,contentColor=colors.onPrimary){Icon(Icons.Default.Add,tr("Создать","Create"))}
+                }){padding->
+                    Box(Modifier.padding(padding).fillMaxSize()){
+                        if(draft!=null)key(draft.id){Editor(vm,draft)}
+                        else when(tab){
+                            3->CalendarPanel(notes){vm.open(it,notes.none{row->row.id==it.id})}
+                            4->Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                Heading(labels[4])
+                                Text(tr("Оформление","Appearance"),style=MaterialTheme.typography.titleLarge)
+                                Choices(listOf(tr("Система","System"),tr("Светлая","Light"),tr("Тёмная","Dark"),"AMOLED"),theme){
+                                    theme=it;prefs.edit().putInt("theme",it).apply();refreshWidgets(ctx)
+                                }
+                                Choices(listOf(tr("Медь","Copper"),tr("Мята","Mint"),tr("Ирис","Iris"),"Material You"),accent){
+                                    accent=it;prefs.edit().putInt("accent",it).apply()
+                                }
+                                Text(tr("Размер текста","Text size")+"  "+(scale*100).toInt()+"%")
+                                Slider(scale,{scale=it},valueRange=.9f..1.35f,onValueChangeFinished={prefs.edit().putFloat("scale",scale).apply()})
+                                HorizontalDivider()
+                                LockSettings()
+                                HorizontalDivider()
+                                StoragePanel()
+                                BackupPanel()
+                                Text("Listva  0.1.0")
+                            }
+                            else->LibraryScreen(vm,notes,labels[tab],tab,grid){grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}
+                        }
+                    }
+                }
+                if(vm.error)AlertDialog(onDismissRequest={},title={Text(tr("Ошибка сохранения","Save failed"))},
+                    text={Text(tr("Проверьте свободное место. Последние изменения могли не сохраниться.","Check free space. Recent changes may be lost."))},
+                    confirmButton={TextButton({vm.error=false;vm.draft?.let(vm::store)}){Text(tr("Повторить","Retry"))}})
+            }
+        }
+    }
+}
+private fun WindowCompatHelper(a:MainActivity,dark:Boolean){
+    androidx.core.view.WindowCompat.getInsetsController(a.window,a.window.decorView).apply{
+        isAppearanceLightStatusBars=!dark
+        isAppearanceLightNavigationBars=!dark
+    }
+}
+@Composable fun Choices(items:List<String>,selected:Int,choose:(Int)->Unit){
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        items.forEachIndexed{i,t->FilterChip(i==selected,{choose(i)},{Text(t)},shape=RoundedCornerShape(24.dp))}
+    }
+}
+
+
