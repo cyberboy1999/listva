@@ -97,7 +97,7 @@ fun LockGate(content: @Composable () -> Unit) {
         }
         secure()
         val updates = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "pin") {
+            if (key == "pin" || key == null) {
                 enabled = prefs.contains("pin")
                 if (!enabled) locked = false
                 secure()
@@ -253,3 +253,4 @@ fun LockSettings() {
             }
         }, confirmButton = { TextButton(onClick = { show = false }) { Text(tr("Отмена", "Cancel")) } })
 }
+
