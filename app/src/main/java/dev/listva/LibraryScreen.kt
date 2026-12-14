@@ -72,6 +72,15 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
                     DropdownMenu(menu,{menu=false}){
                         DropdownMenuItem({Text(tr("Все вложения","All attachments"))},{menu=false;media=true})
                         DropdownMenuItem({Text(tr("Создать список","New checklist"))},{menu=false;vm.open(Note(body="- [ ] "))})
+                        listOf("photo" to tr("Снять фото","Take photo"),"video" to tr("Снять видео","Record video"),
+                            "voice" to tr("Голосовая заметка","Voice note"),"file" to tr("Прикрепить файл","Attach file"),
+                            "draw" to tr("Рисунок","Drawing"),"remind" to tr("Напоминание","Reminder")).forEach{(kind,name)->
+                            DropdownMenuItem({Text(name)},{menu=false
+                                val reminder=kind=="remind"
+                                vm.open(Note(due=if(reminder)System.currentTimeMillis()+3600000 else 0),reminder,kind)
+                            })
+                        }
+                        HorizontalDivider()
                         listOf(tr("По изменению","Modified"),tr("По названию","Title"),tr("По созданию","Created")).forEachIndexed{i,t->
                             DropdownMenuItem({Text(if(i==sort)"✓  $t" else t)},{menu=false;sort=i})
                         }
@@ -134,4 +143,3 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
     }
 }
 val palette=listOf(Color.Transparent,Color(0x32ffb231),Color(0x3025bd92),Color(0x304876ff),Color(0x32f56881))
-

@@ -63,19 +63,21 @@ internal fun retainMedia(hash:String) {
 }
 internal data class Attachment(
     val hash:String, val name:String, val type:String, val size:Long,
-    val caption:String="", val id:String=UUID.randomUUID().toString()
+    val caption:String="", val id:String=UUID.randomUUID().toString(),
+    val after:Int?=null
 ) {
     fun json() = JSONObject().put("hash",hash).put("name",name).put("type",type)
-        .put("size",size).put("caption",caption).put("id",id)
+        .put("size",size).put("caption",caption).put("id",id).put("after",after)
     fun file(c:Context) = File(c.filesDir,"media/$hash")
     val kind get() = type.substringBefore('/')
 }
-private fun attachments(raw:String):List<Attachment> = runCatching {
+internal fun attachments(raw:String):List<Attachment> = runCatching {
     val a = JSONArray(raw.ifBlank { "[]" })
     List(a.length()) { i ->
         val j = a.getJSONObject(i)
         Attachment(j.getString("hash").also { require(it.matches(digestPattern));retainMedia(it) },
-            j.getString("name"),j.getString("type"),j.getLong("size"),j.optString("caption"),j.getString("id"))
+            j.getString("name"),j.getString("type"),j.getLong("size"),j.optString("caption"),j.getString("id"),
+            j.optInt("after",-1).takeIf { it>=0 })
     }
 }.getOrDefault(emptyList())
 
@@ -163,6 +165,11 @@ private fun Context.external(a:Attachment,share:Boolean) {
 
 @Composable
 fun MediaPanel(media:String,onChange:(String)->Unit) {
+    AttachmentPanel(media,null,onChange=onChange)
+}
+
+@Composable
+internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={""},onChange:(String)->Unit) {
     val c=LocalContext.current
     val scope=rememberCoroutineScope()
     val list by rememberUpdatedState(remember(media){attachments(media)})
@@ -228,6 +235,24 @@ fun MediaPanel(media:String,onChange:(String)->Unit) {
     val mic=rememberLauncherForActivityResult(RequestPermission()){
         if(it) recording=true else c.warn(tr("Нужен доступ к микрофону","Microphone permission required"))
     }
+    val notifyQuick=rememberLauncherForActivityResult(RequestPermission()){restoreAlarms(c)}
+    LaunchedEffect(Unit){
+        runCatching {
+            when(val action=quick()){
+                "voice"->mic.launch(android.Manifest.permission.RECORD_AUDIO)
+                "draw"->drawing=true
+                "file"->docs.launch(arrayOf("*/*"))
+                "remind"->if(c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    notifyQuick.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                "photo","video"->{
+                    val movie=action=="video"
+                    val f=c.temp(if(movie) ".mp4" else ".jpg")
+                    pending=f.name
+                    if(movie)video.launch(f.uri(c)) else photo.launch(f.uri(c))
+                }
+            }
+        }.onFailure{c.warn(tr("Не удалось открыть инструмент","Could not open tool"))}
+    }
     val export=rememberLauncherForActivityResult(CreateDocument("*/*")){ u ->
         val a=list.find { it.id==target }
         if(u!=null && a!=null) work {
@@ -278,7 +303,9 @@ fun MediaPanel(media:String,onChange:(String)->Unit) {
                 }
             }
         }
-        list.forEachIndexed { i,a -> key(a.id) {
+        list.forEachIndexed { i,a ->
+            blocks?.TextBefore(i,task==null && !recording)
+            key(a.id) {
             var menu by remember { mutableStateOf(false) }
             fun open() {
                 if(!a.file(c).isFile) c.warn(tr("Файл отсутствует","Missing file"))
@@ -302,9 +329,20 @@ fun MediaPanel(media:String,onChange:(String)->Unit) {
                             }
                             item(tr("Название и подпись","Name and caption")){ rename=a }
                             if(a.kind=="image") item(tr("Рисунок и коррекция","Draw and adjust")){ base=a;drawing=true }
-                            fun move(to:Int) = save(list.toMutableList().apply { add(to,removeAt(i)) })
-                            if(i>0) item(tr("Выше","Move up")){move(i-1)}
-                            if(i<list.lastIndex) item(tr("Ниже","Move down")){move(i+1)}
+                            fun move(to:Int) = save(list.toMutableList().apply {
+                                this[i]=list[to].copy(after=list[i].after)
+                                this[to]=a.copy(after=list[to].after)
+                            })
+                            if(blocks==null) {
+                                if(i>0) item(tr("Выше","Move up")){move(i-1)}
+                                if(i<list.lastIndex) item(tr("Ниже","Move down")){move(i+1)}
+                            } else {
+                                val index=blocks.fileIndex(i)
+                                if(index>0) item(tr("Выше","Move up")){blocks.move(index,-1)}
+                                if(index<blocks.lastIndex) item(tr("Ниже","Move down")){blocks.move(index,1)}
+                                item(tr("Текст перед","Text before")){blocks.insert(index)}
+                                item(tr("Текст после","Text after")){blocks.insert(index+1)}
+                            }
                             item(tr("Открыть в…","Open in…")){ c.external(a,false) }
                             item(tr("Поделиться","Share")){ c.external(a,true) }
                             item(tr("Экспорт","Export")){ target=a.id; export.launch(a.name) }
@@ -320,6 +358,7 @@ fun MediaPanel(media:String,onChange:(String)->Unit) {
                 }
             }
         } }
+        blocks?.TextBefore(list.size,task==null && !recording)
     }
     removing?.let { a ->
         AlertDialog({removing=null},title={Text(tr("Убрать вложение?","Remove attachment?"))},text={Text(a.name)},
@@ -654,7 +693,7 @@ internal suspend fun pruneMedia(directory:File,notes:suspend ()->List<Note>):Lon
     val threshold=System.currentTimeMillis()-86_400_000L
     val candidates=directory.listFiles().orEmpty().filter {
         it.name.matches(digestPattern) && it.isFile && it.lastModified() in 1L until threshold &&
-            it.canonicalFile==it.absoluteFile
+            !java.nio.file.Files.isSymbolicLink(it.toPath())
     }
     if(candidates.isEmpty()) return 0L
     val used=hashSetOf<String>()
@@ -727,3 +766,7 @@ fun StoragePanel() {
             dismissButton={TextButton({confirm=false}){Text(tr("Отмена","Cancel"))}})
     }
 }
+
+
+
+

@@ -50,6 +50,7 @@ private val rich=VisualTransformation { value->
 
 @Composable fun Editor(vm:Library,n:Note){
     val ctx=LocalContext.current
+    var blocks by rememberSaveable{mutableStateOf(hasInlineMedia(n.media))}
     var menu by remember{mutableStateOf(false)}
     var history by remember{mutableStateOf(false)}
     var value by remember{mutableStateOf(TextFieldValue(n.body,TextRange(n.body.length)))}
@@ -75,6 +76,7 @@ private val rich=VisualTransformation { value->
             Box{
                 Tool(Icons.Default.MoreVert,tr("Ещё","More")){menu=true}
                 DropdownMenu(menu,{menu=false}){
+                    DropdownMenuItem({Text(if(blocks)tr("Обычный редактор","Plain editor") else tr("Блоки и вложения","Blocks and attachments"))},{blocks=!blocks;menu=false})
                     fun finish(row:Note){vm.edit(row);vm.close()}
                     DropdownMenuItem({Text(if(n.pinned)tr("Открепить","Unpin") else tr("Закрепить","Pin"))},{menu=false;vm.edit(n.copy(pinned=!n.pinned))})
                     DropdownMenuItem({Text(tr("История","History"))},{menu=false;history=true})
@@ -98,6 +100,7 @@ private val rich=VisualTransformation { value->
                 cursorBrush=SolidColor(colors.primary),decorationBox={inner->
                     Box{if(n.title.isEmpty())Text(tr("Заголовок","Title"),style=titleStyle,color=colors.onSurface.copy(.45f));inner()}
                 })
+            if(blocks) BlockEditor(n,vm::edit) else {
             Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
                 listOf("☑" to "- [ ] ","H" to "# ","B" to "**","I" to "*","U" to "__","S" to "~~","•" to "• ","1." to "1. ","→" to "    ").forEachIndexed{i,p->
                     TextButton({
@@ -109,6 +112,7 @@ private val rich=VisualTransformation { value->
                 textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface,fontSize=18.sp,lineHeight=27.sp),
                 cursorBrush=SolidColor(colors.primary),visualTransformation=rich,
                 decorationBox={inner->Box{if(n.body.isEmpty())Text(tr("Заметка","Note"),color=colors.onSurface.copy(.55f));inner()}})
+            }
             val lines=remember(n.body){n.body.lines()}
             lines.forEachIndexed{i,line->
                 if(line.trimStart().startsWith("- [ ] ")||line.trimStart().startsWith("- [x] ")){
@@ -128,7 +132,7 @@ private val rich=VisualTransformation { value->
             }
             HorizontalDivider()
             AlarmPanel(n,vm::edit)
-            MediaPanel(n.media){media->vm.draft?.takeIf{it.id==n.id}?.let{vm.edit(it.copy(media=media))}}
+            if(!blocks) AttachmentPanel(n.media,null,{vm.quick.also{vm.quick=""}}){media->vm.draft?.takeIf{it.id==n.id}?.let{vm.edit(it.copy(media=media))}}
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedTextField(n.folder,{vm.edit(n.copy(folder=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Папка","Folder"))})
                 OutlinedTextField(n.tags,{vm.edit(n.copy(tags=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Теги","Tags"))})

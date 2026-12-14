@@ -63,7 +63,9 @@ class Library(val app:Application):AndroidViewModel(app){
     }
     override fun onCleared(){queue.close()}
     fun load(id:String){viewModelScope.launch{dao.get(id)?.let{ open(it) }}}
-    fun open(n:Note,save:Boolean=false){
+    var quick=""
+    fun open(n:Note,save:Boolean=false,action:String=""){
+        quick=action
         original=n
         undo.clear();redo.clear()
         draft=n
@@ -135,12 +137,12 @@ fun App(vm:Library){
                 Scaffold(Modifier.imePadding(),bottomBar={
                     if(draft==null) NavigationBar(containerColor=MaterialTheme.colorScheme.surface){
                         labels.forEachIndexed{i,label->NavigationBarItem(tab==i,{tab=i;vm.query.value=""},
-                            {Icon(icons[i],label)},label={Text(label,fontSize=10.sp,maxLines=1)},alwaysShowLabel=false,
+                            {Icon(icons[i],label)},label={Text(label,fontSize=10.sp,maxLines=1)},alwaysShowLabel=true,
                             colors=NavigationBarItemDefaults.colors(indicatorColor=colors.primary.copy(alpha=.12f),selectedIconColor=colors.primary))}
                     }
                 },floatingActionButton={
                     if(draft==null && tab<3) FloatingActionButton({
-                        vm.open(Note(due=if(tab==0)0L else System.currentTimeMillis()+3600000),tab!=0)
+                        vm.open(Note(due=if(tab==0)0L else System.currentTimeMillis()+3600000),tab!=0,if(tab==0)"" else "remind")
                     },containerColor=colors.primary,contentColor=colors.onPrimary){Icon(Icons.Default.Add,tr("Создать","Create"))}
                 }){padding->
                     Box(Modifier.padding(padding).fillMaxSize()){
@@ -160,6 +162,7 @@ fun App(vm:Library){
                                 Slider(scale,{scale=it},valueRange=.9f..1.35f,onValueChangeFinished={prefs.edit().putFloat("scale",scale).apply()})
                                 HorizontalDivider()
                                 LockSettings()
+                                VaultPanel()
                                 HorizontalDivider()
                                 StoragePanel()
                                 BackupPanel()
@@ -184,8 +187,6 @@ private fun WindowCompatHelper(a:MainActivity,dark:Boolean){
 }
 @Composable fun Choices(items:List<String>,selected:Int,choose:(Int)->Unit){
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        items.forEachIndexed{i,t->FilterChip(i==selected,{choose(i)},{Text(t)},shape=RoundedCornerShape(24.dp))}
+        items.forEachIndexed{i,t->FilterChip(i==selected,{choose(i)},{Text(t)},shape=RoundedCornerShape(24.dp),border=null,colors=FilterChipDefaults.filterChipColors(containerColor=MaterialTheme.colorScheme.surface,selectedContainerColor=MaterialTheme.colorScheme.primary.copy(.14f),selectedLabelColor=MaterialTheme.colorScheme.primary))}
     }
 }
-
-
