@@ -1,0 +1,9 @@
+[versions]
+kotlin="2.0.21"
+room="2.7.2"
+[plugins]
+android={id="com.android.application",version="8.13.0"}
+kotlin={id="org.jetbrains.kotlin.android",version.ref="kotlin"}
+compose={id="org.jetbrains.kotlin.plugin.compose",version.ref="kotlin"}
+serialization={id="org.jetbrains.kotlin.plugin.serialization",version.ref="kotlin"}
+ksp={id="com.google.devtools.ksp",version="2.0.21-1.0.28"}
