@@ -25,7 +25,7 @@ class AppTest {
         restoreAlarms(ui.activity)
     }
 
-    private fun icon(ru: String, en: String) = ui.onNodeWithContentDescription(tr(ru, en))
+    private fun icon(ru: String, en: String) = ui.onNodeWithContentDescription(tr(ru, en),useUnmergedTree=true)
     private fun label(ru: String, en: String) = ui.onNodeWithText(tr(ru, en))
     private fun waitForCard() {
         ui.waitUntil(10000) { ui.onAllNodesWithText(marker).fetchSemanticsNodes().isNotEmpty() }
@@ -62,7 +62,7 @@ class AppTest {
         label("Создать список", "New checklist").performClick()
         ui.onAllNodes(hasSetTextAction())[0].performTextReplacement(marker)
         ui.onAllNodes(hasSetTextAction())[1].performTextReplacement("- [ ] Tea")
-        val box = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+        val box = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and isToggleable())
         box.performScrollTo().assertIsOff().performClick().assertIsOn()
         icon("Готово", "Done").performClick()
         waitForSave { it.body == "- [x] Tea" }
@@ -125,7 +125,9 @@ class AppTest {
         ui.onNodeWithText(marker).performClick()
         ui.onNode(hasSetTextAction() and hasText(marker)).assertExists()
         icon("Готово","Done").performClick()
-        label("Сегодня","Today").performClick()
+        ui.onNode(hasText(tr("Сегодня","Today")) and SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.Button)).performClick()
         label("За период","Period").assertIsSelected()
     }
 }
+
+
