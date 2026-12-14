@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +35,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private const val CHANNEL = "reminders"
+internal const val ACTION_WAKE = "dev.listva.action.WAKE"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 private val alarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val serial = Mutex()
@@ -108,6 +110,7 @@ private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = nul
         val id = path.first()
         val due = path.last().toLongOrNull() ?: return@withLock
         val action = intent.action
+        if (delivered.getLong(id, 0L) != due) return@withLock
         val updated = updateOccurrence(id, due) {
             when (action) {
                 "done" -> it.complete(now)
@@ -117,12 +120,12 @@ private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = nul
         }
         if (updated != null) {
             manager.cancel(id, 1)
-            delivered.edit().remove(id).apply()
+            delivered.edit { remove(id); remove("sent:$id") }
         }
     }
     if (changed != null && (changed.done || changed.status == 2 || changed.due != delivered.getLong(changed.id, 0))) {
         manager.cancel(changed.id, 1)
-        delivered.edit().remove(changed.id).apply()
+        delivered.edit { remove(changed.id); remove("sent:" + changed.id) }
     }
     val allowed = channel().importance != NotificationManager.IMPORTANCE_NONE && manager.areNotificationsEnabled()
     var earliest = Long.MAX_VALUE
@@ -145,12 +148,13 @@ private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = nul
             earliest = minOf(earliest, note.due)
         } else if (allowed) {
             showReminder(note)
-            delivered.edit().putLong(note.id, note.due).putLong("sent:" + note.id, now).apply()
+            delivered.edit { putLong(note.id, note.due); putLong("sent:" + note.id, now) }
             val next = rule.next(note.due, now)
             if (next > 0) earliest = minOf(earliest, next)
         }
     }
-    val wake = PendingIntent.getBroadcast(this, 0, Intent(this, AlarmReceiver::class.java), FLAGS)
+    val wake = PendingIntent.getBroadcast(this, 0,
+        Intent(this, AlarmReceiver::class.java).setAction(ACTION_WAKE), FLAGS)
     val clock = alarms()
     if (earliest == Long.MAX_VALUE) clock.cancel(wake)
     else {
@@ -176,6 +180,19 @@ fun schedule(context: Context, note: Note) {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            ACTION_WAKE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
+                if (intent.data != null) return
+            "done", "10", "60" -> {
+                val uri = intent.data ?: return
+                if (uri.scheme != "listva" || uri.authority != "alarm" ||
+                    uri.pathSegments.size != 2 || uri.pathSegments.first().isBlank() ||
+                    (uri.lastPathSegment?.toLongOrNull() ?: 0L) <= 0L) return
+            }
+            else -> return
+        }
         val result = goAsync()
         alarmScope.launch {
             try { context.applicationContext.refresh(intent) }
