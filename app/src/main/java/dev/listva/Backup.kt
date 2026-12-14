@@ -52,7 +52,9 @@ internal data class Snapshot(
     val theme: Int? = null,
     val grid: Boolean? = null,
     val scale: Float? = null,
-    val accent: Int? = null
+    val accent: Int? = null,
+    val sort: Int? = null,
+    val order: String? = null
 )
 
 // A new salt derives an independent key for each archive. The record counter
@@ -247,11 +249,13 @@ private suspend fun restore(context: Context, uri: Uri, password: String): Int {
             val prefs = context.getSharedPreferences("ui", 0).edit()
             snapshot.scale?.takeIf { it in 0.7f..1.6f }?.let { prefs.putFloat("scale", it) }
             snapshot.accent?.takeIf { it in 0..3 }?.let { prefs.putInt("accent", it) }
+            snapshot.sort?.takeIf { it in 0..3 }?.let { prefs.putInt("sort", it) }
+            snapshot.order?.takeIf { it.length <= 1048576 }?.let { prefs.putString("order", it) }
             snapshot.grid?.let { prefs.putBoolean("grid", it) }
             snapshot.theme?.takeIf { it in 0..3 }?.let { prefs.putInt("theme", it) }
             prefs.apply()
         }
-        fresh.filter { it.due > 0 }.forEach { runCatching { schedule(context, it) } }
+        if (fresh.any { it.due > 0 }) restoreAlarms(context)
         return fresh.size
     } finally {
         stage.deleteRecursively()
@@ -261,7 +265,7 @@ private suspend fun restore(context: Context, uri: Uri, password: String): Int {
 private suspend fun snapshot(context: Context): Snapshot {
     val prefs = context.getSharedPreferences("ui", 0)
     return Snapshot(db(context).dao().all(), theme = prefs.getInt("theme", 0), grid = prefs.getBoolean("grid", true),
-        scale = prefs.getFloat("scale", 1f), accent = prefs.getInt("accent", 0))
+        scale = prefs.getFloat("scale", 1f), accent = prefs.getInt("accent", 0), sort = prefs.getInt("sort", 0), order = prefs.getString("order", ""))
 }
 
 private fun writePdf(output: OutputStream, notes: List<Note>) {
@@ -325,7 +329,7 @@ private suspend fun importText(context: Context, uri: Uri): Int {
         note.id in ids || known.any { it.title == note.title && it.body == note.body && it.media == note.media }
     }
     if (fresh.isNotEmpty()) db(context).dao().insertAll(fresh)
-    fresh.filter { it.due > 0 }.forEach { runCatching { schedule(context, it) } }
+    if (fresh.any { it.due > 0 }) restoreAlarms(context)
     return fresh.size
 }
 
@@ -548,6 +552,7 @@ class BackupJob : JobService() {
         return true
     }
 }
+
 
 
 

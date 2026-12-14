@@ -21,6 +21,14 @@ import java.text.DateFormat
 import java.util.Date
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import java.time.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.automirrored.filled.List
 
 @Composable fun Heading(text:String){
     Text(text,fontSize=32.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1).sp)
@@ -35,15 +43,25 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
     val query by vm.query.collectAsState()
     var filter by rememberSaveable(tab){mutableIntStateOf(0)}
     var folder by rememberSaveable(tab){mutableStateOf("")}
-    var sort by rememberSaveable{mutableIntStateOf(0)}
+    val prefs=LocalContext.current.getSharedPreferences("ui",0)
+    var sort by rememberSaveable{mutableIntStateOf(prefs.getInt("sort",0))}
+    var order by remember{mutableStateOf(prefs.getString("order","").orEmpty().split(",").filter{it.isNotBlank()})}
+    val state=rememberLazyStaggeredGridState()
+    var moving by remember{mutableStateOf<String?>(null)}
+    var shift by remember{mutableStateOf(Offset.Zero)}
     var menu by remember{mutableStateOf(false)}
     var media by remember{mutableStateOf(false)}
     var selected by remember(tab){mutableStateOf(setOf<String>())}
     var confirm by remember{mutableStateOf(false)}
     val picked=notes.filter{it.id in selected}
     val labels=listOf(tr("Все","All"),tr("Избранное","Favorites"),tr("Закреплено","Pinned"),tr("Архив","Archive"),tr("Корзина","Trash"))
-    val end=LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val shown=remember(notes,tab,filter,sort,folder,end){
+    val end by produceState(System.currentTimeMillis(),tab){
+        while(true){
+            value=LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            kotlinx.coroutines.delay(30000)
+        }
+    }
+    val shown=remember(notes,tab,filter,sort,folder,end,order){
         val rows=notes.filter{n->when(tab){
             1->n.status!=2 && !n.done && n.due in 1 until end
             2->n.status!=2 && n.due>0 && n.done==(filter==1)
@@ -54,6 +72,10 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
             tab!=0->rows.sortedBy{it.due}
             sort==1->rows.sortedBy{it.title.lowercase()}.sortedByDescending{it.pinned}
             sort==2->rows.sortedByDescending{it.created}.sortedByDescending{it.pinned}
+            sort==3->{
+                val positions=order.withIndex().associate{it.value to it.index}
+                rows.sortedBy{positions[it.id]?:Int.MAX_VALUE}.sortedByDescending{it.pinned}
+            }
             else->rows
         }
     }
@@ -66,7 +88,7 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
             Box(Modifier.weight(1f)){Heading(if(media)tr("Вложения","Files") else title)}
             if(media)Tool(Icons.Default.Close,tr("Закрыть","Close")){media=false}
             else{
-                Tool(if(grid)Icons.Default.List else Icons.Default.Menu,tr("Сетка или список","Grid or list"),toggle)
+                Tool(if(grid)Icons.AutoMirrored.Filled.List else Icons.Default.Menu,tr("Сетка или список","Grid or list"),toggle)
                 Box{
                     Tool(Icons.Default.MoreVert,tr("Ещё","More")){menu=true}
                     DropdownMenu(menu,{menu=false}){
@@ -81,8 +103,8 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
                             })
                         }
                         HorizontalDivider()
-                        listOf(tr("По изменению","Modified"),tr("По названию","Title"),tr("По созданию","Created")).forEachIndexed{i,t->
-                            DropdownMenuItem({Text(if(i==sort)"✓  $t" else t)},{menu=false;sort=i})
+                        if(tab==0)listOf(tr("По изменению","Modified"),tr("По названию","Title"),tr("По созданию","Created"),tr("Вручную","Manual order")).forEachIndexed{i,t->
+                            DropdownMenuItem({Text(if(i==sort)"✓  $t" else t)},{menu=false;sort=i;prefs.edit().putInt("sort",i).apply()})
                         }
                     }
                 }
@@ -122,14 +144,47 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
             if(tab==0 && filter==0 && query.isBlank())TextButton({vm.open(Note())}){Text(tr("Написать первую заметку","Write your first note"))}
         }
         LazyVerticalStaggeredGrid(if(grid)StaggeredGridCells.Adaptive(148.dp) else StaggeredGridCells.Fixed(1),
-            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalItemSpacing=12.dp,contentPadding=PaddingValues(top=10.dp,bottom=100.dp)){
+            state=state,horizontalArrangement=Arrangement.spacedBy(12.dp),verticalItemSpacing=12.dp,contentPadding=PaddingValues(top=10.dp,bottom=100.dp)){
             items(shown,key={it.id}){n->
                 fun select(){selected=if(n.id in selected)selected-n.id else selected+n.id}
                 val tint=palette.getOrNull(n.color)?:Color.Transparent
-                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(21.dp))
+                Column(Modifier.fillMaxWidth().zIndex(if(moving==n.id)1f else 0f)
+                    .graphicsLayer{
+                        if(moving==n.id){translationX=shift.x;translationY=shift.y;alpha=.84f}
+                        else{translationX=0f;translationY=0f;alpha=1f}
+                    }.background(MaterialTheme.colorScheme.surface,RoundedCornerShape(21.dp))
                     .background(if(n.id in selected)MaterialTheme.colorScheme.primary.copy(.28f) else tint,RoundedCornerShape(21.dp))
                     .combinedClickable(onLongClick={select()}){if(selected.isEmpty())vm.open(n) else select()}.padding(16.dp),
                     verticalArrangement=Arrangement.spacedBy(7.dp)){
+                    if(tab==0 && sort==3){
+                        Icon(Icons.Default.Menu,null,Modifier.fillMaxWidth().height(40.dp)
+                            .semantics{contentDescription=tr("Перетащить","Drag to reorder")}
+                            .pointerInput(shown,n.id){
+                                detectDragGestures(onDragStart={moving=n.id;shift=Offset.Zero},
+                                    onDragCancel={moving=null;shift=Offset.Zero},
+                                    onDragEnd={
+                                        val visible=state.layoutInfo.visibleItemsInfo
+                                        val origin=visible.firstOrNull{it.key==n.id}
+                                        if(origin!=null){
+                                            val x=origin.offset.x+origin.size.width/2+shift.x
+                                            val y=origin.offset.y+34.dp.toPx()+shift.y
+                                            val target=visible.firstOrNull{
+                                                x>=it.offset.x && x<it.offset.x+it.size.width &&
+                                                y>=it.offset.y && y<it.offset.y+it.size.height
+                                            }?.key
+                                            if(target!=null && target!=n.id && shown.any{it.id==target && it.pinned==n.pinned}){
+                                                val ids=(order+notes.map{it.id}).distinct().toMutableList()
+                                                val to=ids.indexOf(target)
+                                                ids.remove(n.id)
+                                                ids.add(to,n.id)
+                                                order=ids
+                                                prefs.edit().putString("order",ids.joinToString(",")).apply()
+                                            }
+                                        }
+                                        shift=Offset.Zero;moving=null
+                                    }){event,delta->event.consume();shift+=delta}
+                            },tint=MaterialTheme.colorScheme.primary)
+                    }
                     if(n.pinned||n.favorite)Text((if(n.pinned)"↑  " else "")+(if(n.favorite)"★" else ""),color=MaterialTheme.colorScheme.primary)
                     if(n.media!="[]" && n.media.isNotBlank())MediaPreview(n.media)
                     if(n.title.isNotBlank())Text(n.title,fontWeight=FontWeight.SemiBold,fontSize=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis)

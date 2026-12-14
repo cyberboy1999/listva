@@ -52,7 +52,9 @@ class Library(val app:Application):AndroidViewModel(app){
     }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
     var draft by mutableStateOf<Note?>(null)
     var error by mutableStateOf(false)
+    private var revision:String?=null
     private var original:Note?=null
+    private val pending=java.util.concurrent.ConcurrentHashMap<String,Note>()
     private val undo=ArrayDeque<Note>()
     private val redo=ArrayDeque<Note>()
     private val queue=Channel<suspend ()->Unit>(Channel.UNLIMITED)
@@ -67,6 +69,7 @@ class Library(val app:Application):AndroidViewModel(app){
     fun open(n:Note,save:Boolean=false,action:String=""){
         quick=action
         original=n
+        revision=null
         undo.clear();redo.clear()
         draft=n
         if(save) store(n)
@@ -76,7 +79,7 @@ class Library(val app:Application):AndroidViewModel(app){
         val prev=draft ?: return
         if(prev==n || prev.id!=n.id)return
         undo.addLast(prev)
-        if(undo.size>80)undo.removeFirst()
+        while(undo.size>80 || undo.size>1 && undo.sumOf{it.body.length.toLong()+it.title.length+it.media.length}>4000000)undo.removeFirst()
         redo.clear()
         applyEdit(n)
     }
@@ -89,20 +92,22 @@ class Library(val app:Application):AndroidViewModel(app){
     }
     private fun applyEdit(n:Note){
         val start=original?:return
-        val history=if(start.body.isBlank() && start.title.isBlank() && start.media=="[]") start.history else
-            Json.encodeToString((listOf(start.copy(history="[]"))+versions(start)).take(15))
+        val history=revision ?: (if(start.body.isBlank() && start.title.isBlank() && start.media=="[]") start.history else
+            Json.encodeToString((listOf(start.copy(history="[]"))+versions(start)).take(15))).also{revision=it}
         draft=runCatching { n.copy(history=history,modified=System.currentTimeMillis()).fitForStorage() }.getOrElse { error=true; return }
         store(draft!!)
     }
     fun store(n:Note){
+        if(pending.put(n.id,n)!=null)return
         queue.trySend {
-            val old=dao.get(n.id)
-            dao.put(n)
-            if(old?.due!=n.due || old.done!=n.done || old.status!=n.status || old.repeatRule!=n.repeatRule)
-                schedule(app,n)
+            val latest=pending.remove(n.id)?:return@trySend
+            val old=dao.get(latest.id)
+            dao.put(latest)
+            if(old?.due!=latest.due || old.done!=latest.done || old.status!=latest.status || old.repeatRule!=latest.repeatRule)
+                schedule(app,latest)
         }
     }
-    fun purge(n:Note){queue.trySend{dao.remove(n.id);schedule(app,n)}}
+    fun purge(n:Note){queue.trySend{dao.remove(n.id);schedule(app,n.copy(status=2))}}
 }
 fun versions(n:Note):List<Note> = runCatching {Json.decodeFromString<List<Note>>(n.history)}.getOrDefault(emptyList())
 
@@ -125,7 +130,10 @@ fun App(vm:Library){
         onSurface=Color(0xff242423),primaryContainer=Color(0xffffe3cb),onPrimaryContainer=Color(0xff482306))
     val density=LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density,density.fontScale*scale)){
-        MaterialTheme(colorScheme=if(theme==3)colors.copy(background=Color.Black,surface=Color(0xff101010)) else colors){
+        val base=if(theme==3)colors.copy(background=Color.Black,surface=Color(0xff101010)) else colors
+        val tinted=androidx.compose.ui.graphics.lerp(base.surface,base.primary,.14f)
+        MaterialTheme(colorScheme=if(accent==3)base else base.copy(secondaryContainer=tinted,onSecondaryContainer=base.onSurface,
+            surfaceVariant=tinted,secondary=base.primary,surfaceContainerHighest=tinted,surfaceContainerHigh=base.surface)){
             SideEffect { WindowCompatHelper(ctx as MainActivity,dark) }
             LockGate {
                 var tab by rememberSaveable{mutableIntStateOf(0)}
