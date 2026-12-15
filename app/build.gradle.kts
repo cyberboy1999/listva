@@ -1,24 +1,24 @@
 plugins {
     alias(libs.plugins.android)
-    alias(libs.plugins.kotlin)
+
     alias(libs.plugins.compose)
     alias(libs.plugins.serialization)
     alias(libs.plugins.ksp)
 }
 android {
     namespace="dev.listva"
-    compileSdk=36
+    compileSdk=37
     defaultConfig {
         applicationId="dev.listva"
         minSdk=33
-        targetSdk=36
+        targetSdk=37
         versionCode=1
         versionName="0.1.0"
         testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose=true }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget="17" }
+
     val pass=rootProject.file("private/key.properties.secret")
     if(pass.exists()) signingConfigs.create("localTest"){
         storeFile=rootProject.file("private/test.jks")
@@ -58,6 +58,7 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
 }
+
 
 
 
