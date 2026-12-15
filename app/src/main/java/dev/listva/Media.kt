@@ -226,10 +226,16 @@ internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={
     fun captured(ok:Boolean) {
         val f=pending?.let { File(c.cacheDir,"capture/$it") } ?: return
         pending=null
-        if(ok) add(listOf(f.uri(c)),f) else f.delete()
+        if (ok && f.length() > 0) {
+            add(listOf(f.uri(c)), f)
+        } else {
+            f.delete()
+            if (ok) c.warn(tr("Камера не сохранила файл. Повторите съёмку или выберите файл из галереи.",
+                "The camera did not save a file. Try again or select it from the gallery."))
+        }
     }
-    val photo=rememberLauncherForActivityResult(TakePicture()){ captured(it) }
-    val video=rememberLauncherForActivityResult(CaptureVideo()){ captured(it) }
+    val photo=rememberLauncherForActivityResult(CaptureToFile(false)){ captured(it) }
+    val video=rememberLauncherForActivityResult(CaptureToFile(true)){ captured(it) }
     val gallery=rememberLauncherForActivityResult(PickMultipleVisualMedia()){ add(it) }
     val docs=rememberLauncherForActivityResult(OpenMultipleDocuments()){ add(it) }
     val mic=rememberLauncherForActivityResult(RequestPermission()){
@@ -766,7 +772,3 @@ fun StoragePanel() {
             dismissButton={TextButton({confirm=false}){Text(tr("Отмена","Cancel"))}})
     }
 }
-
-
-
-
