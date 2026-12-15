@@ -1,6 +1,8 @@
 package dev.listva
 
 import android.app.Application
+import android.net.Uri
+import org.json.JSONArray
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.*
@@ -26,22 +28,32 @@ import kotlinx.serialization.json.Json
 
 class MainActivity:ComponentActivity(){
     private val model by viewModels<Library>()
-    override fun onCreate(state:Bundle?){
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if(state==null) route(intent)
+        if(savedInstanceState==null) route(intent)
         setContent { App(model) }
     }
     override fun onNewIntent(intent:Intent){ super.onNewIntent(intent); route(intent) }
     private fun route(i:Intent){
         when {
-            i.action==Intent.ACTION_SEND -> i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let{model.open(Note(body=it))}
+            i.action in setOf(Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE) -> runCatching {
+                val text=i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+                val files=if(i.action==Intent.ACTION_SEND_MULTIPLE)
+                    i.getParcelableArrayListExtra(Intent.EXTRA_STREAM,Uri::class.java).orEmpty()
+                    else listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM,Uri::class.java))
+                require(files.size<=32 && files.all{it.scheme=="content" && it.authority!="$packageName.files"})
+                require(files.isNotEmpty() || text.isNotEmpty())
+                model.incoming=Incoming(text,files)
+            }.onFailure {model.importError=true}
             i.getBooleanExtra("new",false) -> model.open(Note())
             else -> i.getStringExtra("id")?.let(model::load)
         }
     }
     override fun onResume(){super.onResume();restoreAlarms(this)}
 }
+
+data class Incoming(val text:String,val files:List<Uri>)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class Library(val app:Application):AndroidViewModel(app){
@@ -50,6 +62,24 @@ class Library(val app:Application):AndroidViewModel(app){
     val rows=query.map(::tokens).distinctUntilChanged().flatMapLatest{
         if(it.isEmpty()) dao.watch() else dao.search(it)
     }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(5000),emptyList())
+    var incoming by mutableStateOf<Incoming?>(null)
+    var importing by mutableStateOf(false)
+    var importError by mutableStateOf(false)
+    fun accept(item:Incoming){
+        incoming=null
+        importing=true
+        viewModelScope.launch {
+            try {
+                val note=withContext(Dispatchers.IO){
+                    val attachments=item.files.map{ingest(app,it){}.json()}
+                    Note(body=item.text,media=JSONArray(attachments).toString()).also{it.validateSize()}
+                }
+                open(note,true)
+            }catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){importError=true}
+            finally{importing=false}
+        }
+    }
     var draft by mutableStateOf<Note?>(null)
     var error by mutableStateOf(false)
     private var revision:String?=null
@@ -180,6 +210,16 @@ fun App(vm:Library){
                         }
                     }
                 }
+                vm.incoming?.let{item->
+                    AlertDialog({vm.incoming=null},title={Text(tr("Создать заметку?","Create note?"))},
+                        text={Text(tr("Вложений","Attachments")+" · "+item.files.size+"\n"+item.text.take(160))},
+                        confirmButton={TextButton({vm.accept(item)},enabled=!vm.importing){Text(tr("Сохранить","Save"))}},
+                        dismissButton={TextButton({vm.incoming=null}){Text(tr("Отмена","Cancel"))}})
+                }
+                if(vm.importing)AlertDialog({},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
+                if(vm.importError)AlertDialog({vm.importError=false},title={Text(tr("Не удалось импортировать","Import failed"))},
+                    text={Text(tr("Проверьте доступ к файлам и свободное место.","Check file access and free space."))},
+                    confirmButton={TextButton({vm.importError=false}){Text("OK")}})
                 if(vm.error)AlertDialog(onDismissRequest={},title={Text(tr("Ошибка сохранения","Save failed"))},
                     text={Text(tr("Проверьте свободное место. Последние изменения могли не сохраниться.","Check free space. Recent changes may be lost."))},
                     confirmButton={TextButton({vm.error=false;vm.draft?.let(vm::store)}){Text(tr("Повторить","Retry"))}})
@@ -198,3 +238,4 @@ private fun WindowCompatHelper(a:MainActivity,dark:Boolean){
         items.forEachIndexed{i,t->FilterChip(i==selected,{choose(i)},{Text(t)},shape=RoundedCornerShape(24.dp),border=null,colors=FilterChipDefaults.filterChipColors(containerColor=MaterialTheme.colorScheme.surface,selectedContainerColor=MaterialTheme.colorScheme.primary.copy(.14f),selectedLabelColor=MaterialTheme.colorScheme.primary))}
     }
 }
+
