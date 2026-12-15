@@ -47,8 +47,10 @@ private tailrec fun Context.activity(): ComponentActivity = when (this) {
     is ContextWrapper -> baseContext.activity()
     else -> error("LockGate requires an activity")
 }
-private fun Context.canUseBio() = getSystemService(BiometricManager::class.java)
-    ?.canAuthenticate(BIO) == BiometricManager.BIOMETRIC_SUCCESS
+private fun Context.biometricStatus() = getSystemService(BiometricManager::class.java)
+    ?.canAuthenticate(BIO) ?: BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+
+private fun Context.canUseBio() = biometricStatus() == BiometricManager.BIOMETRIC_SUCCESS
 
 private fun pinTag(digits: String, salt: ByteArray, create: Boolean): ByteArray {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -225,19 +227,50 @@ fun LockSettings() {
     val prefs = activity.lockPrefs()
     var enabled by remember { mutableStateOf(prefs.contains("pin")) }
     var biometric by remember { mutableStateOf(prefs.getBoolean("bio", false)) }
+    var status by remember { mutableIntStateOf(activity.biometricStatus()) }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) status = activity.biometricStatus()
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
     var show by remember { mutableStateOf(false) }
     Column {
         TextButton(onClick = { show = true }) {
             Text(if (enabled) tr("Отключить PIN", "Disable PIN") else tr("Настроить PIN", "Set PIN"))
         }
-        if (enabled && activity.canUseBio()) {
+        if (enabled) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Биометрия", "Biometrics"), Modifier.padding(end = 12.dp))
                 Switch(biometric, {
                     biometric = it
                     prefs.edit().putBoolean("bio", it).apply()
-                })
+                }, enabled = status == BiometricManager.BIOMETRIC_SUCCESS)
             }
+            when (status) {
+                BiometricManager.BIOMETRIC_SUCCESS -> Unit
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                    Text(tr("Сначала добавьте отпечаток пальца в настройках Android.",
+                        "Add a fingerprint in Android settings first."))
+                    TextButton(onClick = {
+                        val intent = android.content.Intent(android.provider.Settings.ACTION_BIOMETRIC_ENROLL)
+                            .putExtra(android.provider.Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, BIO)
+                        try {
+                            activity.startActivity(intent)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
+                        }
+                    }) { Text(tr("Настроить отпечаток", "Set up fingerprint")) }
+                }
+                BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                    Text(tr("Датчик временно недоступен. Попробуйте позже.", "The sensor is temporarily unavailable. Try again later."))
+                else -> Text(tr("Android пока не предоставляет подходящую биометрию. Доступен PIN.",
+                    "Android does not currently offer a compatible biometric. Use your PIN."))
+            }
+        } else {
+            Text(tr("Для разблокировки по биометрии сначала настройте PIN Листвы.",
+                "Set a Listva PIN before enabling biometric unlock."))
         }
     }
     if (show) AlertDialog(onDismissRequest = { show = false },
@@ -253,4 +286,3 @@ fun LockSettings() {
             }
         }, confirmButton = { TextButton(onClick = { show = false }) { Text(tr("Отмена", "Cancel")) } })
 }
-
