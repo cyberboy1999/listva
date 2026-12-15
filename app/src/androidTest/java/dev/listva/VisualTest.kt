@@ -27,6 +27,10 @@ class VisualTest {
         fun capture(name:String){
             ui.waitForIdle()
             Thread.sleep(420)
+            val foreground = inst.uiAutomation.rootInActiveWindow?.packageName?.toString()
+            check(foreground == inst.targetContext.packageName) {
+                "Capture $name blocked by foreground window: $foreground"
+            }
             val image=checkNotNull(inst.uiAutomation.takeScreenshot())
             File(dir,"$name.png").outputStream().use{check(image.compress(Bitmap.CompressFormat.PNG,100,it))}
             image.recycle()
@@ -55,4 +59,3 @@ class VisualTest {
         }
     }
 }
-
