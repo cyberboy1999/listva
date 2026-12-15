@@ -219,7 +219,7 @@ internal fun loadArchive(context: Context, uri: Uri, password: String, stage: Fi
     }
 }
 
-private suspend fun restore(context: Context, uri: Uri, password: String): Int {
+internal suspend fun restore(context: Context, uri: Uri, password: String): Int {
     val stage = File(context.filesDir, "restore-${UUID.randomUUID()}")
     check(stage.mkdir())
     try {
@@ -396,6 +396,8 @@ fun BackupPanel() {
     var busy by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(prefs.contains("tree")) }
     var last by remember { mutableStateOf(prefs.getLong("date", 0L)) }
+    val counts=listOf(3,5,10,20)
+    var limit by remember { mutableIntStateOf(prefs.getInt("limit",5)) }
     fun perform(block: suspend () -> String) {
         if (busy) return
         busy = true
@@ -467,8 +469,12 @@ fun BackupPanel() {
                 enabled = false
             } else folder.launch(null)
         }) { Text(if (enabled) tr("Отключить автокопии", "Disable daily backups") else tr("Папка автокопий", "Choose daily backup folder")) }
-        Text(tr("Ежедневно с паролем, храним 5 последних копий.", "Daily with password, keeping the latest 5 copies."),
+        Text(tr("Число ежедневных копий с паролем","Encrypted daily backups to keep"),
             style = MaterialTheme.typography.bodySmall)
+        Choices(counts.map { it.toString() },counts.indexOf(limit)) {
+            limit=counts[it]
+            prefs.edit().putInt("limit",limit).apply()
+        }
         if (prefs.getBoolean("failed", false)) Text(tr("Последняя автокопия не создана", "Last daily backup failed"),
             color = MaterialTheme.colorScheme.error)
         TextButton(enabled = !busy, onClick = { text.launch(arrayOf("*/*")) }) { Text(tr("Импорт TXT, MD или JSON", "Import TXT, MD or JSON")) }
@@ -530,8 +536,9 @@ class BackupJob : JobService() {
                 // Rotate only documents created by this installation in this directory.
                 val previous = prefs.getString("rotation", "").orEmpty().lines().filter { it.isNotBlank() }
                 val keep = listOf(uri.toString()) + previous.filter { it != uri.toString() }
-                prefs.edit().putString("rotation", keep.take(5).joinToString("\n")).apply()
-                keep.drop(5).forEach { old ->
+                val limit=prefs.getInt("limit",5).coerceIn(3,20)
+                prefs.edit().putString("rotation", keep.take(limit).joinToString("\n")).apply()
+                keep.drop(limit).forEach { old ->
                     val oldUri = Uri.parse(old)
                     if (oldUri.authority == tree.authority &&
                         DocumentsContract.getTreeDocumentId(oldUri) == DocumentsContract.getTreeDocumentId(tree)) {
@@ -541,21 +548,31 @@ class BackupJob : JobService() {
             }
             if (isActive) {
                 prefs.edit().putBoolean("failed", result.isFailure).apply()
+                runCatching { notifyFailure(result.isFailure) }
                 jobFinished(params, result.isFailure)
             }
         }
         return true
     }
 
+    private fun notifyFailure(failed:Boolean){
+        val manager=getSystemService(android.app.NotificationManager::class.java)?:return
+        if(!failed){manager.cancel(BACKUP_JOB);return}
+        if(checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
+        manager.createNotificationChannel(android.app.NotificationChannel("copies",tr("Резервные копии","Backups"),
+            android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val launch=android.app.PendingIntent.getActivity(this,BACKUP_JOB,Intent(this,MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(BACKUP_JOB,android.app.Notification.Builder(this,"copies")
+            .setSmallIcon(R.drawable.mark)
+            .setVisibility(android.app.Notification.VISIBILITY_SECRET)
+            .setContentTitle(tr("Автокопия не создана","Automatic backup failed"))
+            .setContentText(tr("Проверьте свободное место и доступ к папке.","Check storage and folder access."))
+            .setContentIntent(launch).setAutoCancel(true).build())
+    }
     override fun onStopJob(params: JobParameters): Boolean {
         task?.cancel()
         return true
     }
 }
-
-
-
-
-
-
 
