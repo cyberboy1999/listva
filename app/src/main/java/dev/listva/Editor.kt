@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -50,6 +53,20 @@ private val rich=VisualTransformation { value->
     TransformedText(styled,OffsetMapping.Identity)
 }
 
+@Composable
+private fun EditorSymbol(
+    symbol: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    size: TextUnit = 18.sp,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+    onClick: () -> Unit
+) {
+    TextButton(onClick, modifier.semantics { contentDescription = label }, contentPadding = contentPadding) {
+        Text(symbol, Modifier.clearAndSetSemantics {}, fontSize = size)
+    }
+}
+
 @Composable fun Editor(vm:Library,n:Note){
     val ctx=LocalContext.current
     var blocks by rememberSaveable{mutableStateOf(hasInlineMedia(n.media))}
@@ -71,8 +88,8 @@ private val rich=VisualTransformation { value->
                 if(n.title.isNotBlank()||n.body.isNotBlank()||n.media!="[]"||n.due>0)vm.store(n)
                 vm.close()
             }
-            TextButton({vm.backEdit(false)}){Text("↶",fontSize=24.sp)}
-            TextButton({vm.backEdit(true)}){Text("↷",fontSize=24.sp)}
+            EditorSymbol("↶",tr("Отменить правку","Undo"),size=24.sp){vm.backEdit(false)}
+            EditorSymbol("↷",tr("Повторить правку","Redo"),size=24.sp){vm.backEdit(true)}
             Spacer(Modifier.weight(1f))
             Tool(if(n.favorite)Icons.Default.Favorite else Icons.Default.FavoriteBorder,tr("Избранное","Favorite")){vm.edit(n.copy(favorite=!n.favorite))}
             Box{
@@ -98,34 +115,50 @@ private val rich=VisualTransformation { value->
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             val titleStyle=MaterialTheme.typography.headlineMedium.copy(fontWeight=FontWeight.Bold,color=colors.onSurface)
-            BasicTextField(n.title,{vm.edit(n.copy(title=it))},Modifier.fillMaxWidth().padding(top=8.dp),textStyle=titleStyle,
+            val titleLabel=tr("Заголовок","Title")
+            BasicTextField(n.title,{vm.edit(n.copy(title=it))},Modifier.fillMaxWidth().padding(top=8.dp)
+                .semantics{contentDescription=titleLabel},textStyle=titleStyle,
                 cursorBrush=SolidColor(colors.primary),decorationBox={inner->
-                    Box{if(n.title.isEmpty())Text(tr("Заголовок","Title"),style=titleStyle,color=colors.onSurface.copy(.45f));inner()}
+                    Box{if(n.title.isEmpty())Text(titleLabel,style=titleStyle,color=colors.onSurface.copy(.45f));inner()}
                 })
             if(blocks) BlockEditor(n,vm::edit) else {
             Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
-                listOf("☑" to "- [ ] ","H" to "# ","B" to "**","I" to "*","U" to "__","S" to "~~","•" to "• ","1." to "1. ","→" to "    ").forEachIndexed{i,p->
-                    TextButton({
-                        if(i in 2..5)insert(p.second,p.second) else insert((if(i!=8 && field.selection.min>0 && n.body[field.selection.min-1]!='\n')"\n" else "")+p.second)
-                    },Modifier.width(46.dp),contentPadding=PaddingValues(0.dp)){Text(p.first,fontSize=18.sp)}
+                listOf(
+                    Triple("☑","- [ ] ",tr("Добавить пункт чек-листа","Add checklist item")),
+                    Triple("H","# ",tr("Заголовок раздела","Section heading")),
+                    Triple("B","**",tr("Полужирный","Bold")),
+                    Triple("I","*",tr("Курсив","Italic")),
+                    Triple("U","__",tr("Подчёркнутый","Underline")),
+                    Triple("S","~~",tr("Зачёркнутый","Strikethrough")),
+                    Triple("•","• ",tr("Маркированный список","Bulleted list")),
+                    Triple("1.","1. ",tr("Нумерованный список","Numbered list")),
+                    Triple("→","    ",tr("Отступ","Indent"))
+                ).forEachIndexed{i,(symbol,markup,label)->
+                    EditorSymbol(symbol,label,Modifier.width(46.dp),contentPadding=PaddingValues(0.dp)){
+                        if(i in 2..5)insert(markup,markup) else insert((if(i!=8 && field.selection.min>0 && n.body[field.selection.min-1]!='\n')"\n" else "")+markup)
+                    }
                 }
             }
-            BasicTextField(field,::write,Modifier.fillMaxWidth().heightIn(min=135.dp),
+            val noteLabel=tr("Заметка","Note")
+            BasicTextField(field,::write,Modifier.fillMaxWidth().heightIn(min=135.dp)
+                .semantics{contentDescription=noteLabel},
                 textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface,fontSize=18.sp,lineHeight=27.sp),
                 cursorBrush=SolidColor(colors.primary),visualTransformation=rich,
-                decorationBox={inner->Box{if(n.body.isEmpty())Text(tr("Заметка","Note"),color=colors.onSurface.copy(.55f));inner()}})
+                decorationBox={inner->Box{if(n.body.isEmpty())Text(noteLabel,color=colors.onSurface.copy(.55f));inner()}})
             }
             val lines=remember(n.body){n.body.lines()}
             lines.forEachIndexed{i,line->
                 if(line.trimStart().startsWith("- [ ] ")||line.trimStart().startsWith("- [x] ")){
                     val pos=line.indexOf('[')+1
+                    val item=line.substring(pos+3)
+                    val itemLabel=item.ifBlank{tr("Пункт чек-листа","Checklist item")}
                     Row(Modifier.padding(start=(pos-3).coerceIn(0,20).times(4).dp),verticalAlignment=Alignment.CenterVertically){
                         Checkbox(line[pos]=='x',{checked->
                             val list=lines.toMutableList()
                             list[i]=line.replaceRange(pos,pos+1,if(checked)"x" else " ")
                             vm.edit(n.copy(body=list.joinToString("\n")))
-                        })
-                        Text(line.substring(pos+3),textDecoration=if(line[pos]=='x')TextDecoration.LineThrough else null)
+                        },Modifier.semantics{contentDescription=itemLabel})
+                        Text(item,Modifier.clearAndSetSemantics {},textDecoration=if(line[pos]=='x')TextDecoration.LineThrough else null)
                     }
                 }
             }
