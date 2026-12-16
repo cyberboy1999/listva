@@ -1,5 +1,8 @@
 package dev.listva
 
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withScale
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as NativeCanvas
@@ -95,7 +98,7 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
         try {
             value=withContext(Dispatchers.IO) {
                 if(a!=null) decodePhoto(c,a)
-                else Bitmap.createBitmap(1200,1600,Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
+                else createBitmap(1200, 1600).apply { eraseColor(-1) }
             }
         } catch(e:CancellationException) { throw e }
         catch(_:Exception){ Toast.makeText(c,error,Toast.LENGTH_LONG).show();cancel() }
@@ -124,7 +127,7 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
                             try {
                                 val result=withContext(Dispatchers.IO){
                                     val tmp=c.temp(".png")
-                                    val dest=Bitmap.createBitmap(bounds.width().roundToInt(),bounds.height().roundToInt(),Bitmap.Config.ARGB_8888)
+                                    val dest=createBitmap(bounds.width().roundToInt(), bounds.height().roundToInt())
                                     try {
                                         NativeCanvas(dest).apply {
                                             translate(-bounds.left,-bounds.top)
@@ -162,15 +165,14 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
                     }) {
                         drawIntoCanvas {
                             val canvas=it.nativeCanvas
-                            canvas.save()
-                            canvas.scale(size.width/w,size.height/h)
-                            canvas.clipRect(0f,0f,w,h)
-                            canvas.renderPhoto(photo,if(ink.isEmpty()) lines else lines+Line(ink,color,width),light,contrast)
-                            crop?.let { bounds ->
-                                canvas.clipOutRect(bounds)
-                                canvas.drawColor(0x99000000.toInt())
+                            canvas.withScale(size.width / w, size.height / h) {
+                                canvas.clipRect(0f,0f,w,h)
+                                canvas.renderPhoto(photo,if(ink.isEmpty()) lines else lines+Line(ink,color,width),light,contrast)
+                                crop?.let { bounds ->
+                                    canvas.clipOutRect(bounds)
+                                    canvas.drawColor(0x99000000.toInt())
+                                }
                             }
-                            canvas.restore()
                         }
                     }
                 }

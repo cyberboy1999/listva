@@ -1,5 +1,7 @@
 package dev.listva
 
+import androidx.core.net.toUri
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -128,7 +130,7 @@ private val rich=VisualTransformation { value->
                 }
             }
             Regex("https?://[^\\s]+").findAll(n.body).take(20).forEach{m->
-                TextButton({runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(m.value)))}}){Text(m.value,maxLines=2)}
+                TextButton({runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,m.value.toUri()))}}){Text(m.value,maxLines=2)}
             }
             HorizontalDivider()
             AlarmPanel(n,vm::edit)

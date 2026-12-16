@@ -1,5 +1,7 @@
 package dev.listva
 
+import androidx.core.content.edit
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -104,7 +106,7 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
                         }
                         HorizontalDivider()
                         if(tab==0)listOf(tr("По изменению","Modified"),tr("По названию","Title"),tr("По созданию","Created"),tr("Вручную","Manual order")).forEachIndexed{i,t->
-                            DropdownMenuItem({Text(if(i==sort)"✓  $t" else t)},{menu=false;sort=i;prefs.edit().putInt("sort",i).apply()})
+                            DropdownMenuItem({Text(if(i==sort)"✓  $t" else t)},{menu=false;sort=i;prefs.edit { putInt("sort", i) }})
                         }
                     }
                 }
@@ -178,7 +180,7 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
                                                 ids.remove(n.id)
                                                 ids.add(to,n.id)
                                                 order=ids
-                                                prefs.edit().putString("order",ids.joinToString(",")).apply()
+                                                prefs.edit { putString("order", ids.joinToString(",")) }
                                             }
                                         }
                                         shift=Offset.Zero;moving=null
