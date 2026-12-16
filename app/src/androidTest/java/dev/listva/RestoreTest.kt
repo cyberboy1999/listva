@@ -14,6 +14,33 @@ import java.security.MessageDigest
 import java.util.UUID
 
 class RestoreTest {
+    @Test fun retryRemovesInterruptedStagingDirectory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val orphan = File(context.filesDir, "restore-${UUID.randomUUID()}")
+        val unrelated = File(context.filesDir, "restore-test-${UUID.randomUUID()}")
+        val archive = File.createTempFile("restore-retry", ".lsv", context.cacheDir)
+        val note = Note(title = "Restore retry fixture")
+        val dao = db(context).dao()
+        try {
+            check(orphan.mkdir() && unrelated.mkdir())
+            File(orphan, "a".repeat(64)).writeText("Partial staged attachment")
+            File(unrelated, "marker").writeText("Keep")
+            val uri = Uri.fromFile(archive)
+            saveArchive(context, uri, Snapshot(listOf(note)), "")
+
+            assertEquals(1, restore(context, uri, ""))
+            assertFalse(orphan.exists())
+            assertEquals("Keep", File(unrelated, "marker").readText())
+            assertEquals(note, dao.get(note.id))
+        } finally {
+            dao.remove(note.id)
+            orphan.deleteRecursively()
+            unrelated.deleteRecursively()
+            archive.delete()
+        }
+        Unit
+    }
+
     @Test fun restoreIntoRoomAndSkipDuplicate() = runBlocking {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val dao=db(ctx).dao()

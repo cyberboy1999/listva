@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -219,7 +221,18 @@ internal fun loadArchive(context: Context, uri: Uri, password: String, stage: Fi
     }
 }
 
-internal suspend fun restore(context: Context, uri: Uri, password: String): Int {
+private val restoreMutex = Mutex()
+private val restoreStageName =
+    Regex("restore-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+internal suspend fun restore(context: Context, uri: Uri, password: String): Int = restoreMutex.withLock {
+    // This process owns all restores. Any matching staging directory left here came from an interrupted run.
+    context.filesDir.listFiles()?.forEach { oldStage ->
+        if (restoreStageName.matches(oldStage.name) && oldStage.isDirectory &&
+            !java.nio.file.Files.isSymbolicLink(oldStage.toPath())) {
+            oldStage.deleteRecursively()
+        }
+    }
     val stage = File(context.filesDir, "restore-${UUID.randomUUID()}")
     check(stage.mkdir())
     try {
@@ -256,7 +269,7 @@ internal suspend fun restore(context: Context, uri: Uri, password: String): Int 
             prefs.apply()
         }
         if (fresh.any { it.due > 0 }) restoreAlarms(context)
-        return fresh.size
+        fresh.size
     } finally {
         stage.deleteRecursively()
     }
