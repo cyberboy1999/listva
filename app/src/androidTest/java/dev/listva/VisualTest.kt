@@ -52,7 +52,8 @@ class VisualTest {
                 capture("$i-notes")
                 ui.onNodeWithText(rows[0].title).performClick()
                 capture("$i-editor")
-                ui.onNodeWithContentDescription(tr("Готово","Done")).performClick()
+                // Close the read-only preview without queueing a save that can outlive fixture cleanup.
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
                 tap("Сегодня","Today")
                 capture("$i-today")
                 tap("Задачи","Tasks")
