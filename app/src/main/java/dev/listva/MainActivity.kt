@@ -85,6 +85,7 @@ class Library(val app:Application):AndroidViewModel(app){
     private var revision:String?=null
     private var original:Note?=null
     private val pending=java.util.concurrent.ConcurrentHashMap<String,Note>()
+    private val failedWrites = linkedMapOf<String, Note>() // Accessed only by the save worker.
     private val undo=ArrayDeque<Note>()
     private val redo=ArrayDeque<Note>()
     private val queue=Channel<suspend ()->Unit>(Channel.UNLIMITED)
@@ -131,13 +132,44 @@ class Library(val app:Application):AndroidViewModel(app){
         if(pending.put(n.id,n)!=null)return
         queue.trySend {
             val latest=pending.remove(n.id)?:return@trySend
-            val old=dao.get(latest.id)
-            dao.put(latest)
-            if(old?.due!=latest.due || old.done!=latest.done || old.status!=latest.status || old.repeatRule!=latest.repeatRule)
-                schedule(app,latest)
+            persist(latest)
         }
     }
-    fun purge(n:Note){queue.trySend{dao.remove(n.id);schedule(app,n.copy(status=2))}}
+
+    private suspend fun persist(note: Note) {
+        try {
+            val previous = dao.get(note.id)
+            dao.put(note)
+            failedWrites.remove(note.id)
+            if (previous?.due != note.due || previous.done != note.done ||
+                previous.status != note.status || previous.repeatRule != note.repeatRule) {
+                schedule(app, note)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failedWrites[note.id] = note
+            withContext(Dispatchers.Main) { error = true }
+        }
+    }
+
+    fun retrySave() {
+        error = false
+        queue.trySend {
+            for (note in failedWrites.values.toList()) {
+                // A newer edit queued during retry owns the next write.
+                if (!pending.containsKey(note.id)) persist(note)
+            }
+        }
+    }
+
+    fun purge(n: Note) {
+        queue.trySend {
+            dao.remove(n.id)
+            failedWrites.remove(n.id)
+            schedule(app, n.copy(status = 2))
+        }
+    }
 }
 fun versions(n:Note):List<Note> = runCatching {Json.decodeFromString<List<Note>>(n.history)}.getOrDefault(emptyList())
 
@@ -222,7 +254,7 @@ fun App(vm:Library){
                     confirmButton={TextButton({vm.importError=false}){Text("OK")}})
                 if(vm.error)AlertDialog(onDismissRequest={},title={Text(tr("Ошибка сохранения","Save failed"))},
                     text={Text(tr("Проверьте свободное место. Последние изменения могли не сохраниться.","Check free space. Recent changes may be lost."))},
-                    confirmButton={TextButton({vm.error=false;vm.draft?.let(vm::store)}){Text(tr("Повторить","Retry"))}})
+                    confirmButton={TextButton({vm.retrySave()}){Text(tr("Повторить","Retry"))}})
             }
         }
     }
@@ -238,4 +270,3 @@ private fun WindowCompatHelper(a:MainActivity,dark:Boolean){
         items.forEachIndexed{i,t->FilterChip(i==selected,{choose(i)},{Text(t)},shape=RoundedCornerShape(24.dp),border=null,colors=FilterChipDefaults.filterChipColors(containerColor=MaterialTheme.colorScheme.surface,selectedContainerColor=MaterialTheme.colorScheme.primary.copy(.14f),selectedLabelColor=MaterialTheme.colorScheme.primary))}
     }
 }
-
