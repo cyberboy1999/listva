@@ -27,7 +27,14 @@ class VisualTest {
         fun capture(name:String){
             ui.waitForIdle()
             Thread.sleep(420)
-            val foreground = inst.uiAutomation.rootInActiveWindow?.packageName?.toString()
+            val automation = inst.uiAutomation
+            val foreground = automation.rootInActiveWindow?.packageName?.toString()
+                ?: android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    automation.executeShellCommand("dumpsys window")
+                ).bufferedReader().useLines { lines ->
+                    val focused = lines.firstOrNull { it.trimStart().startsWith("mCurrentFocus=Window{") }
+                    focused?.substringAfter(" u0 ", "")?.substringBefore('/')?.takeIf { it.isNotBlank() }
+                }
             check(foreground == inst.targetContext.packageName) {
                 "Capture $name blocked by foreground window: $foreground"
             }

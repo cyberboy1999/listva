@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.*
@@ -68,13 +69,15 @@ class PinTest {
             assertSecure(true)
             inputs.assertCountEquals(1)
             inputs[0].performTextReplacement(wrong)
-            text("Открыть", "Unlock").performClick()
+            text("Открыть", "Unlock").performScrollTo().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             awaitLabel("Неверный PIN", "Incorrect PIN")
             assertEquals(1, prefs.getInt("fails", 0))
             text("Открыть", "Unlock").assertIsDisplayed()
 
             inputs[0].performTextReplacement(pin)
-            text("Открыть", "Unlock").performClick()
+            text("Открыть", "Unlock").performScrollTo().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             awaitLabel("Открыть", "Unlock", false)
             assertEquals(0, prefs.getInt("fails", -1))
             assertSecure(true)
