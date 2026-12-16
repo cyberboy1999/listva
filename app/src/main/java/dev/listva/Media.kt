@@ -34,6 +34,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -531,7 +537,8 @@ private fun Viewer(a:Attachment,list:List<Attachment>,change:(Attachment?)->Unit
                 }
                 Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
                     when {
-                        error -> Text(tr("Не удалось показать файл. Попробуйте другое приложение.","Preview failed. Try opening with another app."))
+                        error -> Text(tr("Не удалось показать файл. Попробуйте другое приложение.","Preview failed. Try opening with another app."),
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         a.kind in setOf("video","audio") -> Playback(a){ error=true }
                         a.kind=="text" -> {
                             val body by produceState("",a.hash) {
@@ -599,10 +606,16 @@ private fun Viewer(a:Attachment,list:List<Attachment>,change:(Attachment?)->Unit
                         }
                     }
                     Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
-                        TextButton({go(index-1)},enabled=index>0){Text("←")}
+                        val previous = if (image) tr("Предыдущее фото","Previous image") else tr("Предыдущая страница","Previous page")
+                        val next = if (image) tr("Следующее фото","Next image") else tr("Следующая страница","Next page")
+                        TextButton({go(index-1)},Modifier.semantics { contentDescription = previous },enabled=index>0){
+                            Text("←",Modifier.clearAndSetSemantics {})
+                        }
                         Text("${index+1} / $count")
                         TextButton({angle=(angle+90)%360}){Text(tr("Поворот","Rotate"))}
-                        TextButton({go(index+1)},enabled=index+1<count){Text("→")}
+                        TextButton({go(index+1)},Modifier.semantics { contentDescription = next },enabled=index+1<count){
+                            Text("→",Modifier.clearAndSetSemantics {})
+                        }
                     }
                 }
             }
@@ -651,9 +664,15 @@ private fun Playback(a:Attachment,error:()->Unit) {
         AndroidView(factory={ PlayerView(it).apply { this.player=player;controllerShowTimeoutMs=if(a.kind=="audio") 0 else 4000 } },
             modifier=Modifier.fillMaxWidth().weight(1f),onRelease={it.player=null},onReset=null)
         Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(tr("Громкость","Volume"))
-            Slider(volume,{volume=it;player.volume=it},Modifier.weight(1f))
-            TextButton({speed=if(speed>=2f) .5f else speed+.25f;player.setPlaybackSpeed(speed)}) {Text("$speed×")}
+            val volumeLabel = tr("Громкость","Volume")
+            val speedLabel = tr("Скорость воспроизведения","Playback speed")
+            val speedValue = "$speed×"
+            Text(volumeLabel,Modifier.clearAndSetSemantics {})
+            Slider(volume,{volume=it;player.volume=it},Modifier.weight(1f).semantics { contentDescription = volumeLabel })
+            TextButton({speed=if(speed>=2f) .5f else speed+.25f;player.setPlaybackSpeed(speed)},
+                Modifier.semantics { contentDescription = speedLabel; stateDescription = speedValue }) {
+                Text(speedValue,Modifier.clearAndSetSemantics {})
+            }
         }
     }
 }

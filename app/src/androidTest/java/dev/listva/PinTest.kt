@@ -5,6 +5,8 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.*
@@ -72,6 +74,9 @@ class PinTest {
             text("Открыть", "Unlock").performScrollTo().assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
             awaitLabel("Неверный PIN", "Incorrect PIN")
+            text("Неверный PIN", "Incorrect PIN").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
             assertEquals(1, prefs.getInt("fails", 0))
             text("Открыть", "Unlock").assertIsDisplayed()
 

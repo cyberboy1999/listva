@@ -19,6 +19,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -170,7 +175,8 @@ private fun PinForm(activity: ComponentActivity, action: PinAction, success: () 
             "The PIN locks the interface. A forgotten PIN cannot be recovered."))
     }
     if (remaining > 0) Text(tr("Повторите через ", "Retry in ") + remaining + tr(" с", " s"))
-    else if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+    else if (message.isNotBlank()) Text(message,
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
     Button(enabled = !busy && digits.length >= 6 && remaining == 0L && (!setup || digits == repeat),
         onClick = {
             val value = digits
@@ -242,11 +248,13 @@ fun LockSettings() {
         }
         if (enabled) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Биометрия", "Biometrics"), Modifier.padding(end = 12.dp))
+                val label = tr("Биометрия", "Biometrics")
+                Text(label, Modifier.padding(end = 12.dp).clearAndSetSemantics {})
                 Switch(biometric, {
                     biometric = it
                     prefs.edit().putBoolean("bio", it).apply()
-                }, enabled = status == BiometricManager.BIOMETRIC_SUCCESS)
+                }, Modifier.semantics { contentDescription = label },
+                    enabled = status == BiometricManager.BIOMETRIC_SUCCESS)
             }
             when (status) {
                 BiometricManager.BIOMETRIC_SUCCESS -> Unit
