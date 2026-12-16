@@ -1,16 +1,21 @@
 # Run from the repository root after assembling the debug and test APKs.
-param([ValidateSet(33,34,35,36,37)][int[]]$Levels = @(33,34,35), [string]$Output = "release-artifacts/matrix")
+param(
+    [ValidateSet(33,34,35,36,37)][int[]]$Levels = @(33,34,35),
+    [string]$Output = "release-artifacts/matrix",
+    [switch]$FreshAppData
+)
 $ErrorActionPreference = 'Stop'
 $sdk = "$HOME/AppData/Local/Android/Sdk"
 $env:ANDROID_HOME=$sdk
 $adb = "$sdk/platform-tools/adb.exe"
 New-Item -ItemType Directory -Force $Output | Out-Null
+$failedLevels = @()
 foreach($api in $Levels){
     $name = "Listva_API_$api"
     $port = 5562 + ($api - 33)*2
     if($api -eq 37){$name="Pixel_6a";$port=5560}
     $serial = "emulator-$port"
-    $readOnly = if($api -eq 37){"-read-only"}else{""}
+    $readOnly = if($api -eq 37 -or $FreshAppData){"-read-only"}else{""}
     if($api -ne 37 -and !(Test-Path "$sdk/system-images/android-$api/google_apis/x86_64/system.img")){throw "Missing Android $api"}
     if(!(Test-Path "$HOME/.android/avd/$name.ini")){
         'no' | & "$sdk/cmdline-tools/listva/bin/avdmanager.bat" create avd -n $name -k "system-images;android-$api;google_apis;x86_64" -d pixel_4
@@ -29,6 +34,11 @@ foreach($api in $Levels){
         & $adb -s $serial shell input keyevent 82
         & $adb -s $serial install -r app/build/outputs/apk/debug/app-debug.apk
         if($LASTEXITCODE){throw "App install failed on API $api"}
+        if($FreshAppData){
+            if((& $adb -s $serial shell getprop ro.hardware) -notin @('ranchu','goldfish')){throw "SDK emulator required"}
+            $clear = & $adb -s $serial shell pm clear dev.listva.debug
+            if($LASTEXITCODE -or $clear -notcontains 'Success'){throw "Could not clear Debug app data on API $api"}
+        }
         & $adb -s $serial install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
         if($LASTEXITCODE){throw "Instrumentation install failed on API $api"}
         & $adb -s $serial shell am start -W -n dev.listva.debug/dev.listva.MainActivity
@@ -42,8 +52,11 @@ foreach($api in $Levels){
             New-Item -ItemType Directory -Force $screens | Out-Null
             & $adb -s $serial exec-out run-as dev.listva.debug tar -cf - -C files/screens . > "$Output/shots$api.tar"
             if($LASTEXITCODE -eq 0){tar -xf "$Output/shots$api.tar" -C $screens}
+        } else {
+            $failedLevels += $api
         }
     } finally {
         & $adb -s $serial emu kill
     }
 }
+if($failedLevels){throw "Instrumentation failed on API $($failedLevels -join ', '). See $Output."}
