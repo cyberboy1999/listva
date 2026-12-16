@@ -1,7 +1,6 @@
 package dev.listva
 
 import android.Manifest
-import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -36,19 +35,16 @@ class AlarmTest {
         val id = UUID.randomUUID().toString()
         val dao = db(app).dao()
         val delivery = app.getSharedPreferences("alarm_delivery", Context.MODE_PRIVATE)
-        val exact = app.getSystemService(AlarmManager::class.java)!!.canScheduleExactAlarms()
         val note = Note(id = id, title = "Private title $id", body = "Secret text $id",
-            due = System.currentTimeMillis() + if (exact) 6000L else -1000L)
+            due = System.currentTimeMillis() - 1000L)
         fun active() = manager.activeNotifications.filter { it.tag == id && it.id == 1 }
         fun wake() {
             app.sendBroadcast(Intent(app, AlarmReceiver::class.java).setAction(ACTION_WAKE))
         }
         try {
             dao.put(note)
-            // With exact access exercise the actual AlarmManager timer. Otherwise inject only
-            // the wake broadcast for a missed reminder; the receiver and notifications are real.
-            if (exact) schedule(app, note) else wake()
-            android.util.Log.i("ListvaTest", "AlarmTest exactTimer=$exact")
+            // The host-side ReminderLifecycleFixture suite exercises the real exact timer.
+            wake()
             awaitCondition { active().size == 1 && delivery.getLong(id, 0) == note.due }
             val first = active().single()
             assertTrue(first.postTime >= note.due)
