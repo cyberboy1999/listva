@@ -261,7 +261,7 @@ fun App(vm:Library){
                                 HorizontalDivider()
                                 StoragePanel()
                                 BackupPanel()
-                                Text("Listva  0.1.0")
+                                Text("Listva  ${BuildConfig.VERSION_NAME}")
                             }
                             else -> LibraryScreen(vm, notes, labels[tab], tab, grid, setup = {
                                 if (tab == 0 && reminderSetup) {

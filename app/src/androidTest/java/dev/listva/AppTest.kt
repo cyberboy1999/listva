@@ -1,5 +1,6 @@
 package dev.listva
 
+import android.content.pm.PackageManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.Role
@@ -167,6 +168,15 @@ class AppTest {
         waitForSave { it.status == 0 }
         label("Все","All").performScrollTo().performClick()
         waitForCard()
+    }
+
+    @Test fun settingsShowsInstalledVersion() {
+        val activity = ui.activity
+        val version = checkNotNull(activity.packageManager.getPackageInfo(
+            activity.packageName, PackageManager.PackageInfoFlags.of(0L)
+        ).versionName)
+        icon("Настройки", "Settings").performClick()
+        ui.onNodeWithText("Listva  $version").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun reminderDiagnosticsOpensFromSettings() {
