@@ -12,24 +12,43 @@ android {
         applicationId="dev.listva"
         minSdk=33
         targetSdk=37
-        versionCode=1
-        versionName="0.1.0"
+        versionCode=2
+        versionName="1.0.0"
         testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose=true }
+    buildFeatures { compose=true; buildConfig=true }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
 
-    val pass=rootProject.file("private/key.properties.secret")
-    if(pass.exists()) signingConfigs.create("localTest"){
-        storeFile=rootProject.file("private/test.jks")
-        storePassword=pass.readText().trim()
-        keyAlias="listva"
-        keyPassword=storePassword
+    val signing = mapOf(
+        "LISTVA_RELEASE_KEYSTORE" to providers.environmentVariable("LISTVA_RELEASE_KEYSTORE").orNull,
+        "LISTVA_RELEASE_STORE_PASSWORD" to providers.environmentVariable("LISTVA_RELEASE_STORE_PASSWORD").orNull,
+        "LISTVA_RELEASE_KEY_ALIAS" to providers.environmentVariable("LISTVA_RELEASE_KEY_ALIAS").orNull,
+        "LISTVA_RELEASE_KEY_PASSWORD" to providers.environmentVariable("LISTVA_RELEASE_KEY_PASSWORD").orNull
+    )
+    val releaseSigning = if (signing.values.any { it != null }) {
+        val missing = signing.filterValues { it.isNullOrBlank() }.keys
+        require(missing.isEmpty()) { "Missing release signing variables: ${missing.joinToString()}" }
+        val keystore = rootProject.file(requireNotNull(signing["LISTVA_RELEASE_KEYSTORE"]))
+        require(keystore.isFile) { "LISTVA_RELEASE_KEYSTORE must point to a keystore file" }
+        signingConfigs.create("publication") {
+            storeFile = keystore
+            storePassword = signing["LISTVA_RELEASE_STORE_PASSWORD"]
+            keyAlias = signing["LISTVA_RELEASE_KEY_ALIAS"]
+            keyPassword = signing["LISTVA_RELEASE_KEY_PASSWORD"]
+        }
+    } else {
+        val password = rootProject.file("private/key.properties.secret")
+        if (password.isFile) signingConfigs.create("localTest") {
+            storeFile = rootProject.file("private/test.jks")
+            storePassword = password.readText().trim()
+            keyAlias = "listva"
+            keyPassword = storePassword
+        } else null
     }
     buildTypes {
         debug { applicationIdSuffix=".debug" }
         release {
-            signingConfig=signingConfigs.findByName("localTest")
+            signingConfig = releaseSigning
             isMinifyEnabled=true
             isShrinkResources=true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

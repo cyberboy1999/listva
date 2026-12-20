@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import org.json.JSONArray
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.*
 import androidx.activity.compose.*
@@ -18,6 +19,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.*
 import kotlinx.coroutines.*
@@ -199,6 +204,12 @@ fun App(vm:Library){
             SideEffect { WindowCompatHelper(ctx as MainActivity,dark) }
             LockGate {
                 var tab by rememberSaveable{mutableIntStateOf(0)}
+                var notificationDiagnostics by rememberSaveable { mutableStateOf(false) }
+                var reminderSetup by rememberSaveable {
+                    val install = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(0))
+                    mutableStateOf(install.firstInstallTime == install.lastUpdateTime &&
+                        !prefs.getBoolean("reminder_setup_seen", false))
+                }
                 val labels=listOf(tr("Заметки","Notes"),tr("Сегодня","Today"),tr("Задачи","Tasks"),tr("Календарь","Calendar"),tr("Настройки","Settings"))
                 val icons=listOf(Icons.Default.Edit,Icons.Default.CheckCircle,Icons.Default.Notifications,Icons.Default.DateRange,Icons.Default.Settings)
                 val notes by vm.rows.collectAsState()
@@ -228,9 +239,23 @@ fun App(vm:Library){
                                 Choices(listOf(tr("Медь","Copper"),tr("Мята","Mint"),tr("Ирис","Iris"),"Material You"),accent){
                                     accent=it;prefs.edit().putInt("accent",it).apply()
                                 }
-                                Text(tr("Размер текста","Text size")+"  "+(scale*100).toInt()+"%")
-                                Slider(scale,{scale=it},valueRange=.9f..1.35f,onValueChangeFinished={prefs.edit().putFloat("scale",scale).apply()})
+                                val textSizeLabel = tr("Размер текста", "Text size")
+                                val textSizeValue = "${(scale * 100).toInt()}%"
+                                Text("$textSizeLabel  $textSizeValue", Modifier.clearAndSetSemantics {})
+                                Slider(
+                                    value = scale,
+                                    onValueChange = { scale = it },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = textSizeLabel
+                                        stateDescription = textSizeValue
+                                    },
+                                    valueRange = .9f..1.35f,
+                                    onValueChangeFinished = { prefs.edit().putFloat("scale", scale).apply() }
+                                )
                                 HorizontalDivider()
+                                TextButton({ notificationDiagnostics = true }) {
+                                    Text(tr("Диагностика напоминаний", "Reminder diagnostics"))
+                                }
                                 LockSettings()
                                 VaultPanel()
                                 HorizontalDivider()
@@ -238,17 +263,43 @@ fun App(vm:Library){
                                 BackupPanel()
                                 Text("Listva  0.1.0")
                             }
-                            else->LibraryScreen(vm,notes,labels[tab],tab,grid){grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}
+                            else -> LibraryScreen(vm, notes, labels[tab], tab, grid, setup = {
+                                if (tab == 0 && reminderSetup) {
+                                    LaunchedEffect(Unit) {
+                                        prefs.edit().putBoolean("reminder_setup_seen", true).apply()
+                                    }
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Text(tr("Настройка напоминаний", "Reminder setup"), style = MaterialTheme.typography.titleMedium)
+                                            Text(tr("Можно проверить уведомления сейчас или позже в настройках.",
+                                                "Check notifications now or later in Settings."))
+                                            Row {
+                                                TextButton({
+                                                    reminderSetup = false
+                                                    notificationDiagnostics = true
+                                                }) { Text(tr("Настроить", "Set up")) }
+                                                TextButton({ reminderSetup = false }) { Text(tr("Пропустить", "Skip")) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }) { grid = !grid; prefs.edit().putBoolean("grid", grid).apply() }
                         }
                     }
                 }
+                if (notificationDiagnostics) Diagnostics { notificationDiagnostics = false }
                 vm.incoming?.let{item->
                     AlertDialog({vm.incoming=null},title={Text(tr("Создать заметку?","Create note?"))},
                         text={Text(tr("Вложений","Attachments")+" · "+item.files.size+"\n"+item.text.take(160))},
                         confirmButton={TextButton({vm.accept(item)},enabled=!vm.importing){Text(tr("Сохранить","Save"))}},
                         dismissButton={TextButton({vm.incoming=null}){Text(tr("Отмена","Cancel"))}})
                 }
-                if(vm.importing)AlertDialog({},text={LinearProgressIndicator(Modifier.fillMaxWidth())},confirmButton={})
+                if (vm.importing) AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text(tr("Импорт заметки", "Importing note")) },
+                    text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                    confirmButton = {}
+                )
                 if(vm.importError)AlertDialog({vm.importError=false},title={Text(tr("Не удалось импортировать","Import failed"))},
                     text={Text(tr("Проверьте доступ к файлам и свободное место.","Check file access and free space."))},
                     confirmButton={TextButton({vm.importError=false}){Text("OK")}})

@@ -204,6 +204,7 @@ internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={
     var bytes by remember { mutableLongStateOf(0L) }
     var recording by remember { mutableStateOf(false) }
     var drawing by remember { mutableStateOf(false) }
+    var attachmentMenu by remember { mutableStateOf(false) }
     var base by remember { mutableStateOf<Attachment?>(null) }
     fun work(block:suspend ()->Unit) {
         if(task!=null) return
@@ -286,32 +287,40 @@ internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={
         } else if(recording) {
             VoiceCapture({ recording=false }) { f -> recording=false; add(listOf(f.uri(c)),f) }
         } else {
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                fun launchSafe(block:()->Unit) {
-                    runCatching(block).onFailure { c.warn(tr("Нет подходящего приложения","No compatible app found")) }
-                }
-                AssistChip({launchSafe{ gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }},
-                    {Text(tr("Галерея","Gallery"))})
-                AssistChip({launchSafe{ docs.launch(arrayOf("*/*")) }},{Text(tr("Файлы","Files"))})
-                AssistChip({mic.launch(android.Manifest.permission.RECORD_AUDIO)},{Text(tr("Диктофон","Record"))})
-                AssistChip({base=null;drawing=true},{Text(tr("Рисунок","Draw"))})
-                if(list.any { it.kind=="image" }) {
-                    AssistChip({
-                        val photos=list.filter { it.kind=="image" }
-                        work {
-                            val pdf=withContext(Dispatchers.IO){ photosPdf(c,photos) }
-                            save(list+pdf)
+            Box {
+                TextButton({ attachmentMenu = true }) { Text(tr("＋ Вложение", "＋ Attachment")) }
+                DropdownMenu(attachmentMenu, { attachmentMenu = false }) {
+                    @Composable fun action(label: String, run: () -> Unit) {
+                        DropdownMenuItem(text = { Text(label) }, onClick = {
+                            attachmentMenu = false
+                            run()
+                        })
+                    }
+                    fun launchSafe(block:()->Unit) {
+                        runCatching(block).onFailure { c.warn(tr("Нет подходящего приложения","No compatible app found")) }
+                    }
+                    action(tr("Галерея","Gallery")) { launchSafe { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) } }
+                    action(tr("Файлы","Files")) { launchSafe { docs.launch(arrayOf("*/*")) } }
+                    action(tr("Диктофон","Record")) { mic.launch(android.Manifest.permission.RECORD_AUDIO) }
+                    action(tr("Рисунок","Draw")) { base=null; drawing=true }
+                    if(list.any { it.kind=="image" }) {
+                        action(tr("Фото в PDF","Photos to PDF")) {
+                            val photos=list.filter { it.kind=="image" }
+                            work {
+                                val pdf=withContext(Dispatchers.IO){ photosPdf(c,photos) }
+                                save(list+pdf)
+                            }
                         }
-                    },{ Text(tr("Фото в PDF","Photos to PDF")) })
-                }
-                for(movie in listOf(false,true)) {
-                    AssistChip({
-                        launchSafe {
-                            val f=c.temp(if(movie) ".mp4" else ".jpg")
-                            pending=f.name
-                            if(movie) video.launch(f.uri(c)) else photo.launch(f.uri(c))
+                    }
+                    for(movie in listOf(false,true)) {
+                        action(if(movie) tr("Видео","Video") else tr("Камера","Camera")) {
+                            launchSafe {
+                                val f=c.temp(if(movie) ".mp4" else ".jpg")
+                                pending=f.name
+                                if(movie) video.launch(f.uri(c)) else photo.launch(f.uri(c))
+                            }
                         }
-                    },{ Text(if(movie) tr("Видео","Video") else tr("Камера","Camera")) })
+                    }
                 }
             }
         }
@@ -334,7 +343,14 @@ internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={
                         if(a.caption.isNotBlank()) Text(a.caption,style=MaterialTheme.typography.bodySmall)
                     }
                     Box {
-                        IconButton({menu=true},enabled=task==null){Text("•••")}
+                        val actions = tr("Действия с вложением: ${a.name}", "Attachment actions: ${a.name}")
+                        IconButton(
+                            onClick = { menu = true },
+                            modifier = Modifier.semantics { contentDescription = actions },
+                            enabled = task == null
+                        ) {
+                            Text("•••", Modifier.clearAndSetSemantics {})
+                        }
                         DropdownMenu(menu,{menu=false}){
                             @Composable fun item(title:String,action:()->Unit) {
                                 DropdownMenuItem({Text(title)},{menu=false;action()})
@@ -380,12 +396,13 @@ internal fun AttachmentPanel(media:String,blocks:BlockLayout?,quick:()->String={
     rename?.let { a ->
         var name by remember { mutableStateOf(a.name) }
         var caption by remember { mutableStateOf(a.caption) }
-        AlertDialog({rename=null},text={ Column {
+        AlertDialog({rename=null},title={Text(tr("Переименовать вложение","Rename attachment"))},text={ Column {
             OutlinedTextField(name,{name=it},label={Text(tr("Название","Name"))},singleLine=true)
             OutlinedTextField(caption,{caption=it},label={Text(tr("Подпись","Caption"))})
         }},confirmButton={TextButton({
             save(list.map { if(it.id==a.id) a.copy(name=name.trim(),caption=caption) else it });rename=null
-        },enabled=name.isNotBlank() && '/' !in name && '\\' !in name){Text(tr("Готово","Done"))}})
+        },enabled=name.isNotBlank() && '/' !in name && '\\' !in name){Text(tr("Готово","Done"))}},
+            dismissButton={TextButton({rename=null}){Text(tr("Отмена","Cancel"))}})
     }
     if(drawing) Drawing(base,{drawing=false}) { copy ->
         drawing=false

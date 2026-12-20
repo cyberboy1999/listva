@@ -37,6 +37,27 @@ class AppTest {
         }
     }
 
+    @Test fun attachmentRenameHasTitleAndCancel() {
+        val hash = UUID.randomUUID().toString().replace("-", "").repeat(2)
+        val attachment = Attachment(hash, "Example.txt", "text/plain", 0)
+        val note = Note(title = marker, media = "[${attachment.json()}]")
+        runBlocking { dao.put(note) }
+        waitForCard()
+        ui.onNodeWithText(marker).performClick()
+        ui.onNode(
+            hasContentDescription("Действия с вложением: Example.txt") or
+                hasContentDescription("Attachment actions: Example.txt")
+        ).performScrollTo().performClick()
+        label("Название и подпись", "Name and caption").performClick()
+        val dialogTitle = label("Переименовать вложение", "Rename attachment")
+        dialogTitle.assertIsDisplayed()
+        ui.onNode(hasSetTextAction() and hasText("Example.txt")).performTextReplacement("Discarded.txt")
+        label("Отмена", "Cancel").performClick()
+        dialogTitle.assertDoesNotExist()
+        ui.onNodeWithText("Example.txt").assertExists()
+        assertEquals(note.media, runBlocking { dao.get(note.id)?.media })
+    }
+
     @Test fun editSaveSearchAndReopen() {
         icon("Создать","Create").performClick()
         ui.onAllNodes(hasSetTextAction())[0].performTextReplacement(marker)
@@ -57,20 +78,71 @@ class AppTest {
         ui.onNodeWithText("Birch tree").assertIsDisplayed()
     }
 
+    @Test fun editorToolsOpenOnDemand() {
+        icon("Создать", "Create").performClick()
+        ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        ui.onAllNodes(hasSetTextAction())[0].performTextReplacement(marker)
+        label("Галерея", "Gallery").assertDoesNotExist()
+        label("Полужирный", "Bold").assertDoesNotExist()
+
+        label("Формат текста", "Text formatting").performClick()
+        label("Добавить пункт чек-листа", "Add checklist item").performClick()
+        ui.onNode(hasContentDescription(tr("Текст пункта", "Item text")) and hasSetTextAction())
+            .performTextReplacement("Tea")
+
+        label("＋ Вложение", "＋ Attachment").performScrollTo().performClick()
+        label("Галерея", "Gallery").assertIsDisplayed()
+        label("Рисунок", "Draw").performClick()
+        label("Отмена", "Cancel").assertIsDisplayed().performClick()
+        label("Свойства заметки", "Note properties").performScrollTo().performClick()
+        val folder = ui.onNode(hasSetTextAction() and hasText(tr("Папка", "Folder")))
+        folder.performTextReplacement("Groceries")
+        label("Скрыть свойства", "Hide properties").performScrollTo().performClick()
+        folder.assertDoesNotExist()
+        icon("Готово", "Done").performClick()
+        waitForSave { it.folder == "Groceries" && it.body == "- [ ] Tea" }
+    }
+
     @Test fun checklistToggleSurvivesReopen() {
         icon("Ещё", "More").performClick()
         label("Создать список", "New checklist").performClick()
         ui.onAllNodes(hasSetTextAction())[0].performTextReplacement(marker)
-        ui.onAllNodes(hasSetTextAction())[1].performTextReplacement("- [ ] Tea")
+        val itemText = tr("Текст пункта", "Item text")
+        val itemField = ui.onNode(hasContentDescription(itemText) and hasSetTextAction())
+        itemField.performTextReplacement("Tea")
+        itemField.assertTextEquals("Tea")
+        ui.onNodeWithText("- [ ] Tea", substring = true).assertDoesNotExist()
         val box = ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and isToggleable())
         box.performScrollTo().assertIsOff().performClick().assertIsOn()
         icon("Готово", "Done").performClick()
         waitForSave { it.body == "- [x] Tea" }
         waitForCard()
         ui.onNodeWithText(marker).performClick()
+        itemField.assertTextEquals("Tea")
         box.performScrollTo().assertIsOn().performClick().assertIsOff()
+        label("Редактировать текст", "Edit text").performScrollTo().performClick()
+        ui.onNode(hasSetTextAction() and hasText("- [ ] Tea"))
+            .performTextReplacement("Shopping\n- [ ] Tea\n  - [x] Milk")
+        box.assertDoesNotExist()
+        label("Показать чек-лист", "Show checklist").performScrollTo().performClick()
+        ui.onNodeWithText("Shopping").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Milk").assertIsOn()
+        label("Добавить пункт", "Add item").performScrollTo().performClick()
+        ui.onAllNodes(hasContentDescription(itemText) and hasSetTextAction())[2]
+            .performTextReplacement("Bread")
         icon("Готово", "Done").performClick()
-        waitForSave { it.body == "- [ ] Tea" }
+        waitForSave { it.body == "Shopping\n- [ ] Tea\n  - [x] Milk\n- [ ] Bread" }
+        waitForCard()
+        ui.onNodeWithText(marker).performClick()
+        icon("Ещё", "More").performClick()
+        label("Блоки и вложения", "Blocks and attachments").performClick()
+        ui.onNodeWithContentDescription("Milk").assertIsOn()
+        ui.onNodeWithText("- [x] Milk", substring = true).assertDoesNotExist()
+        icon("Действия с текстовым блоком 1", "Text block 1 actions").performScrollTo().performClick()
+        label("Удалить блок", "Delete block").performClick()
+        label("Удалить блок текста?", "Delete text block?").assertIsDisplayed()
+        label("Отмена", "Cancel").performClick()
+        ui.onNodeWithContentDescription("Milk").assertIsOn()
     }
 
     @Test fun archiveTrashRestore() {
@@ -97,11 +169,32 @@ class AppTest {
         waitForCard()
     }
 
+    @Test fun reminderDiagnosticsOpensFromSettings() {
+        val dialogTitle = label("Диагностика", "Diagnostics")
+        dialogTitle.assertDoesNotExist()
+        icon("Настройки", "Settings").performClick()
+        label("Диагностика напоминаний", "Reminder diagnostics").performScrollTo().performClick()
+        dialogTitle.assertIsDisplayed()
+        ui.onNodeWithText(tr("Точные сигналы", "Exact alarms"), substring = true).assertExists()
+        label("Закрыть", "Close").performClick()
+        dialogTitle.assertDoesNotExist()
+    }
+
     @Test fun switchThemesAndRestoreSetting() {
         val prefs = ui.activity.getSharedPreferences("ui", 0)
         val before = prefs.getInt("theme", 0)
+        val savedTextSize = prefs.getFloat("scale", 1f)
+        val hadTextSize = prefs.contains("scale")
         try {
             icon("Настройки","Settings").performClick()
+            val slider = ui.onNodeWithContentDescription(tr("Размер текста", "Text size"))
+            slider.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "${(savedTextSize * 100).toInt()}%"))
+            val targetTextSize = if (savedTextSize == 1.25f) 1f else 1.25f
+            slider.performSemanticsAction(SemanticsActions.SetProgress) { action ->
+                check(action(targetTextSize))
+            }
+            slider.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "${(targetTextSize * 100).toInt()}%"))
+            assertEquals(targetTextSize, prefs.getFloat("scale", 0f), 0f)
             listOf(tr("Светлая","Light"), tr("Тёмная","Dark"), "AMOLED").forEachIndexed { index, text ->
                 ui.onNodeWithText(text).performScrollTo().performClick().assertIsSelected()
                 assertEquals(index + 1, prefs.getInt("theme", -1))
@@ -109,7 +202,9 @@ class AppTest {
             ui.activityRule.scenario.recreate()
             ui.onNodeWithText("AMOLED").assertIsSelected()
         } finally {
-            prefs.edit().putInt("theme", before).commit()
+            val restore = prefs.edit().putInt("theme", before)
+            if (hadTextSize) restore.putFloat("scale", savedTextSize) else restore.remove("scale")
+            restore.commit()
         }
     }
 

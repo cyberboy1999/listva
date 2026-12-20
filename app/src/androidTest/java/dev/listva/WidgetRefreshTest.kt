@@ -37,8 +37,9 @@ class WidgetRefreshTest {
         val today = LocalDate.now()
         val zone = ZoneId.systemDefault()
         val due = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-        val note = Note(title = "Widget first title", body = "- [ ] Synthetic task", pinned = true, due = due)
+        val note = Note(title = "Widget first title", body = "  - [ ] Synthetic task", pinned = true, due = due)
         val extra = Note(title = "Widget second title")
+        val prose = Note(title = "Widget prose", body = "Literal - [ ] example", pinned = true, modified = note.modified + 60000)
         val ids = mutableListOf<Int>()
         val ui = app.getSharedPreferences("ui", 0)
         val themeBefore = ui.getInt("theme", 0)
@@ -111,12 +112,16 @@ class WidgetRefreshTest {
             awaitText(todayWidget, R.id.widget_item, "$dayTime  ${edited.title}")
             awaitText(checklist, R.id.widget_item, edited.title + " · 1")
 
+            dao.put(prose)
+            awaitText(pinned, R.id.widget_item, prose.title)
+            awaitText(checklist, R.id.widget_item, edited.title + " · 1")
             withContext(Dispatchers.Main) {
                 check(checklist.findViewById<View>(R.id.widget_action).performClick())
             }
             awaitText(checklist, R.id.widget_action, "☑")
-            assertEquals("- [x] Synthetic task", dao.get(note.id)?.body)
+            assertEquals("  - [x] Synthetic task", dao.get(note.id)?.body)
 
+            dao.remove(prose.id)
             dao.put(checkNotNull(dao.get(note.id)).copy(status = 1))
             for (widget in listOf(pinned, latest, upcoming, todayWidget, checklist)) {
                 awaitText(widget, R.id.widget_item, tr("Нет записей", "No entries"))
@@ -131,6 +136,7 @@ class WidgetRefreshTest {
             check(restoreTheme.commit())
             dao.remove(note.id)
             dao.remove(extra.id)
+            dao.remove(prose.id)
         }
     }
 }

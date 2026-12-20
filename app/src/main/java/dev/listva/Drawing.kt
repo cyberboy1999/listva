@@ -14,6 +14,8 @@ import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +27,10 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -85,8 +91,14 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
     var busy by remember { mutableStateOf(false) }
     val lines=remember { mutableStateListOf<Line>() }
     val ink=remember { mutableStateListOf<Offset>() }
-    val palette=listOf(0xff191923.toInt(),0xff1467eb.toInt(),0xffe14242.toInt(),0xff09835a.toInt(),-1)
-    var color by remember { mutableIntStateOf(palette[0]) }
+    val palette=listOf(
+        0xff191923.toInt() to tr("Чёрный", "Black"),
+        0xff1467eb.toInt() to tr("Синий", "Blue"),
+        0xffe14242.toInt() to tr("Красный", "Red"),
+        0xff09835a.toInt() to tr("Зелёный", "Green"),
+        -1 to tr("Белый", "White")
+    )
+    var color by remember { mutableIntStateOf(palette.first().first) }
     var width by remember { mutableFloatStateOf(8f) }
     var light by remember { mutableFloatStateOf(0f) }
     var contrast by remember { mutableFloatStateOf(1f) }
@@ -115,8 +127,13 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
             Column(Modifier.safeDrawingPadding().padding(10.dp)) {
                 Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
                     TextButton(cancel,enabled=!busy){Text(tr("Отмена","Cancel"))}
+                    val undoLabel = if (crop != null) tr("Отменить кадрирование", "Undo crop")
+                        else tr("Отменить штрих", "Undo stroke")
                     TextButton({if(crop!=null) crop=null else lines.removeAt(lines.lastIndex)},
-                        enabled=!busy && (crop!=null || lines.isNotEmpty())){Text("↶")}
+                        Modifier.semantics { contentDescription = undoLabel },
+                        enabled=!busy && (crop!=null || lines.isNotEmpty())) {
+                        Text("↶", Modifier.clearAndSetSemantics {})
+                    }
                     Button({
                         val snapshot=lines.toList()
                         val bounds=crop ?: RectF(0f,0f,w,h)
@@ -184,20 +201,27 @@ internal fun Drawing(a:Attachment?,cancel:()->Unit,done:(Attachment)->Unit) {
                 when {
                     cropping -> Text(tr("Выделите прямоугольник пальцем","Drag to select a rectangle"))
                     adjust -> {
-                        Text(tr("Яркость","Brightness"))
-                        Slider(light,{light=it},valueRange=-100f..100f)
-                        Text(tr("Контраст","Contrast"))
-                        Slider(contrast,{contrast=it},valueRange=.25f..2f)
+                        val brightnessLabel = tr("Яркость", "Brightness")
+                        val contrastLabel = tr("Контраст", "Contrast")
+                        Text(brightnessLabel, Modifier.clearAndSetSemantics {})
+                        Slider(light, { light = it }, Modifier.semantics { contentDescription = brightnessLabel },
+                            valueRange = -100f..100f)
+                        Text(contrastLabel, Modifier.clearAndSetSemantics {})
+                        Slider(contrast, { contrast = it }, Modifier.semantics { contentDescription = contrastLabel },
+                            valueRange = .25f..2f)
                     }
                     else -> {
-                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            palette.forEach { shade ->
+                        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            palette.forEach { (shade, label) ->
                                 Box(Modifier.size(40.dp).background(Color(shade),CircleShape)
                                     .border(if(shade==color) 4.dp else 1.dp,MaterialTheme.colorScheme.primary,CircleShape)
-                                    .clickable { color=shade })
+                                    .selectable(selected = shade == color, role = Role.RadioButton) { color = shade }
+                                    .semantics { contentDescription = label })
                             }
                         }
-                        Slider(width,{width=it},valueRange=2f..48f)
+                        val widthLabel = tr("Толщина пера", "Pen width")
+                        Slider(width, { width = it }, Modifier.semantics { contentDescription = widthLabel },
+                            valueRange = 2f..48f)
                     }
                 }
             }

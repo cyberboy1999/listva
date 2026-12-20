@@ -3,10 +3,12 @@ package dev.listva
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.*
+import android.app.job.JobScheduler
 import android.content.*
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -25,6 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.room.withTransaction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -37,10 +42,22 @@ import java.util.Locale
 private const val CHANNEL = "reminders"
 internal const val ACTION_WAKE = "dev.listva.action.WAKE"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+private const val TRACE_TAG = "ListvaScheduler"
+private fun trace(message: () -> String) {
+    if (BuildConfig.DEBUG) Log.i(TRACE_TAG, message())
+}
 private val alarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val serial = Mutex()
 private fun Context.manager() = getSystemService(NotificationManager::class.java)!!
 private fun Context.alarms() = getSystemService(AlarmManager::class.java)!!
+private fun Context.requestExactAlarms() {
+    val uri = Uri.fromParts("package", packageName, null)
+    try {
+        startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, uri))
+    } catch (_: ActivityNotFoundException) {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+    }
+}
 private fun Context.channel(): NotificationChannel {
     val manager = manager()
     return manager.getNotificationChannel(CHANNEL) ?: NotificationChannel(CHANNEL,
@@ -57,10 +74,10 @@ private fun Context.showReminder(note: Note?) {
     val launch = Intent(this, MainActivity::class.java).setData(uri)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     if (note != null) launch.putExtra("id", id)
-    val priority = note?.let { Rule.parse(it.repeatRule).priority } ?: 1
-    val heading = when (priority) {
-        0 -> tr("Без спешки", "Low priority")
-        2 -> tr("Важно", "Important")
+    val locked = getSharedPreferences("lock", Context.MODE_PRIVATE).contains("pin")
+    val heading = when {
+        note == null -> tr("Проверка уведомлений", "Test notification")
+        !locked && note.title.isNotBlank() -> note.title.trim()
         else -> tr("Напоминание", "Reminder")
     }
     val builder = Notification.Builder(this, channel().id)
@@ -72,7 +89,7 @@ private fun Context.showReminder(note: Note?) {
         .setAutoCancel(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(PendingIntent.getActivity(this, 0, launch, FLAGS))
-    if (note != null && !getSharedPreferences("lock", Context.MODE_PRIVATE).contains("pin")) {
+    if (note != null && !locked) {
         fun action(label: String, verb: String) {
             val intent = Intent(this, AlarmReceiver::class.java)
                 .setData(uri.buildUpon().appendPath(note.due.toString()).build()).setAction(verb)
@@ -84,6 +101,7 @@ private fun Context.showReminder(note: Note?) {
         action(tr("+1 ч", "+1 h"), "60")
     }
     manager().notify(id, 1, builder.build())
+    trace { "publish kind=${if (note == null) "test" else "reminder"}" }
 }
 
 private suspend fun Context.updateOccurrence(id: String, due: Long, transform: (Note) -> Note): Note? {
@@ -100,8 +118,12 @@ private fun Note.complete(now: Long): Note {
     return if (next == 0L) copy(done = true) else copy(due = next)
 }
 
-// Keep only the next wakeup in AlarmManager. Some devices impose a small per-app limit.
 private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = null) = serial.withLock {
+    // Cancel only reminder jobs from older installations; backup uses a separate job.
+    getSystemService(JobScheduler::class.java).apply {
+        cancel(18440)
+        cancel(18441)
+    }
     val delivered = getSharedPreferences("alarm_delivery", Context.MODE_PRIVATE)
     val manager = manager()
     val now = System.currentTimeMillis()
@@ -126,6 +148,14 @@ private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = nul
     if (changed != null && (changed.done || changed.status == 2 || changed.due != delivered.getLong(changed.id, 0))) {
         manager.cancel(changed.id, 1)
         delivered.edit { remove(changed.id); remove("sent:" + changed.id) }
+    }
+    val wake = PendingIntent.getBroadcast(this, 0,
+        Intent(this, AlarmReceiver::class.java).setAction(ACTION_WAKE), FLAGS)
+    val clock = alarms()
+    if (!clock.canScheduleExactAlarms()) {
+        clock.cancel(wake)
+        trace { "paused exact=false" }
+        return@withLock
     }
     val allowed = channel().importance != NotificationManager.IMPORTANCE_NONE && manager.areNotificationsEnabled()
     var earliest = Long.MAX_VALUE
@@ -153,18 +183,16 @@ private suspend fun Context.refresh(intent: Intent? = null, changed: Note? = nul
             if (next > 0) earliest = minOf(earliest, next)
         }
     }
-    val wake = PendingIntent.getBroadcast(this, 0,
-        Intent(this, AlarmReceiver::class.java).setAction(ACTION_WAKE), FLAGS)
-    val clock = alarms()
-    if (earliest == Long.MAX_VALUE) clock.cancel(wake)
-    else {
-        if (clock.canScheduleExactAlarms()) {
-            try {
-                clock.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, wake)
-                return@withLock
-            } catch (_: SecurityException) { /* Access was revoked while scheduling. */ }
+    if (earliest == Long.MAX_VALUE) {
+        clock.cancel(wake)
+    } else {
+        try {
+            clock.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, wake)
+            trace { "scheduled exact=true due=$earliest" }
+        } catch (_: SecurityException) {
+            clock.cancel(wake)
+            trace { "paused exact=false" }
         }
-        clock.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, wake)
     }
 }
 
@@ -180,6 +208,7 @@ fun schedule(context: Context, note: Note) {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        trace { "receiver action=${intent.action}" }
         when (intent.action) {
             ACTION_WAKE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
@@ -229,9 +258,17 @@ private fun ChipLine(options: List<String>, selected: (Int) -> Boolean, choose: 
 @Composable
 fun AlarmPanel(note: Note, change: (Note) -> Unit) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var exact by remember { mutableStateOf(context.alarms().canScheduleExactAlarms()) }
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) exact = context.alarms().canScheduleExactAlarms()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     var diagnostics by remember { mutableStateOf(false) }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        diagnostics = !granted
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         restoreAlarms(context)
     }
     val rule = Rule.parse(note.repeatRule)
@@ -256,9 +293,17 @@ fun AlarmPanel(note: Note, change: (Note) -> Unit) {
             Text(when {
                 note.due == 0L -> tr("＋ Напоминание", "＋ Reminder")
                 note.done -> "✓ " + note.due.caption()
+                !exact -> note.due.caption()
                 note.due < now -> tr("Просрочено · ", "Overdue · ") + note.due.caption()
                 else -> note.due.caption()
             })
+        }
+        if (!exact && note.due > 0 && !note.done) {
+            Text(tr("Напоминание приостановлено. Расписание сохранено.",
+                "Reminder paused. Your schedule is saved."))
+            TextButton(onClick = { context.requestExactAlarms() }) {
+                Text(tr("Разрешить точные сигналы", "Allow exact alarms"))
+            }
         }
         if (note.due != 0L && expanded) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -331,13 +376,24 @@ fun AlarmPanel(note: Note, change: (Note) -> Unit) {
 }
 
 @Composable
-private fun Diagnostics(close: () -> Unit) {
+internal fun Diagnostics(close: () -> Unit) {
     val context = LocalContext.current
-    val enabled = context.manager().areNotificationsEnabled()
-    val channel = remember { context.channel() }
-    val exact = context.alarms().canScheduleExactAlarms()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var statusRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) statusRevision++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val enabled = remember(statusRevision) { context.manager().areNotificationsEnabled() }
+    val channelEnabled = remember(statusRevision) { context.channel().importance > 0 }
+    val exact = remember(statusRevision) { context.alarms().canScheduleExactAlarms() }
     val battery = context.getSystemService(PowerManager::class.java)!!
-    val background = context.getSystemService(ActivityManager::class.java)!!.isBackgroundRestricted
+    val background = remember(statusRevision) { context.getSystemService(ActivityManager::class.java)!!.isBackgroundRestricted }
+    val optimized = remember(statusRevision) { !battery.isIgnoringBatteryOptimizations(context.packageName) }
+    val powerSaving = remember(statusRevision) { battery.isPowerSaveMode }
     var next by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) {
         next = db(context).dao().activeAlarms().firstOrNull { it.due > System.currentTimeMillis() }?.due
@@ -347,10 +403,8 @@ private fun Diagnostics(close: () -> Unit) {
     fun settings(intent: Intent) {
         try {
             context.startActivity(intent)
-            close()
         } catch (_: ActivityNotFoundException) {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
-            close()
         }
     }
     AlertDialog(onDismissRequest = close, title = { Text(tr("Диагностика", "Diagnostics")) },
@@ -365,21 +419,20 @@ private fun Diagnostics(close: () -> Unit) {
                 TextButton(onClick = { settings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                     .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)) }) {
-                    Text(tr("Канал, звук и вибрация", "Channel, sound & vibration") + " · " + yn(channel.importance > 0))
+                    Text(tr("Канал, звук и вибрация", "Channel, sound & vibration") + " · " + yn(channelEnabled))
                 }
-                TextButton(onClick = { settings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, uri)) }) {
+                TextButton(onClick = { context.requestExactAlarms() }) {
                     Text(tr("Точные сигналы", "Exact alarms") + " · " + yn(exact))
                 }
                 Text(tr("Ограничен фон", "Background restricted") + " · " + yn(background))
-                Text(tr("Оптимизация батареи", "Battery optimization") + " · " +
-                    yn(!battery.isIgnoringBatteryOptimizations(context.packageName)))
-                Text(tr("Энергосбережение", "Power saving") + " · " + yn(battery.isPowerSaveMode))
+                Text(tr("Оптимизация батареи", "Battery optimization") + " · " + yn(optimized))
+                Text(tr("Энергосбережение", "Power saving") + " · " + yn(powerSaving))
                 TextButton(onClick = { settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }) {
                     Text(tr("Настройки приложения", "App settings"))
                 }
-                Text(tr("Разрешите уведомления и точные сигналы. При задержках проверьте фоновую работу и автозапуск. После принудительной остановки снова откройте приложение.",
-                    "Enable notifications and exact alarms. If delayed, check background and auto-start permissions. Reopen after a force stop."))
-                Button(onClick = { context.showReminder(null) }, enabled = enabled && channel.importance > 0) {
+                Text(tr("Без доступа к точным сигналам напоминания приостановлены, расписание сохраняется. После принудительной остановки снова откройте приложение.",
+                    "Without exact alarm access, reminders are paused and schedules are kept. Reopen after a force stop."))
+                Button(onClick = { context.showReminder(null) }, enabled = enabled && channelEnabled) {
                     Text(tr("Тест уведомлений", "Test notifications"))
                 }
             }

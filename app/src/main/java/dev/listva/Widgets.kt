@@ -34,7 +34,6 @@ private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val widgetLock = Mutex()
 private const val TOGGLE = "dev.listva.CHECK"
 private fun Context.privateMode() = getSharedPreferences("lock", 0).contains("pin")
-private fun checkLine(line: String) = line.startsWith("- [ ] ") || line.startsWith("- [x] ")
 
 private suspend fun toggle(context: Context, intent: Intent) {
     val index = intent.getIntExtra("line", -1)
@@ -45,10 +44,9 @@ private suspend fun toggle(context: Context, intent: Intent) {
         if (note.modified != intent.getLongExtra("modified", -1) || note.status != 0) return@withTransaction
         val lines = note.body.lines().toMutableList()
         val line = lines.getOrNull(index) ?: return@withTransaction
-        if (checkLine(line)) {
-            lines[index] = line.replaceRange(3, 4, if (line[3] == 'x') " " else "x")
-            db.dao().put(note.copy(body = lines.joinToString("\n"), modified = System.currentTimeMillis()))
-        }
+        val mark = checklistLine.matchEntire(line)?.groups?.get(2) ?: return@withTransaction
+        lines[index] = line.replaceRange(mark.range, if (mark.value == "x") " " else "x")
+        db.dao().put(note.copy(body = lines.joinToString("\n"), modified = System.currentTimeMillis()))
     }
 }
 
@@ -83,7 +81,7 @@ private suspend fun entries(context: Context, kind: Class<out ListvaWidget>, lim
         PinnedWidget::class.java -> "AND pinned=1 ORDER BY modified DESC LIMIT 1"
         UpcomingWidget::class.java -> "AND due>0 AND done=0 ORDER BY due LIMIT $limit"
         TodayWidget::class.java -> "AND due>=$start AND due<$end AND done=0 ORDER BY due LIMIT $limit"
-        ChecklistWidget::class.java -> "AND (body LIKE '%- [ ] %' OR body LIKE '%- [x] %') ORDER BY pinned DESC, modified DESC LIMIT 1"
+        ChecklistWidget::class.java -> "AND (body LIKE '%- [ ] %' OR body LIKE '%- [x] %') ORDER BY pinned DESC, modified DESC"
         else -> "ORDER BY pinned DESC, modified DESC LIMIT $limit"
     }
     val store = db(context)
@@ -98,11 +96,12 @@ private suspend fun entries(context: Context, kind: Class<out ListvaWidget>, lim
             ChecklistWidget::class.java -> {
                 var count = 0
                 for ((i, line) in note.body.lineSequence().withIndex()) {
-                    if (!checkLine(line)) continue
+                    val item = checklistLine.matchEntire(line) ?: continue
                     count++
-                    rows.add(Entry(note, "$title · $count", i, line[3] == 'x'))
+                    rows.add(Entry(note, "$title · $count", i, item.groupValues[2] == "x"))
                     if (rows.size >= limit) break
                 }
+                if (rows.isNotEmpty()) return rows
             }
             TodayWidget::class.java, UpcomingWidget::class.java -> {
                 val format = if (kind == TodayWidget::class.java) DateFormat.getTimeInstance(DateFormat.SHORT)

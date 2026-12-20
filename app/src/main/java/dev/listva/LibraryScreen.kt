@@ -36,12 +36,15 @@ import androidx.compose.material.icons.automirrored.filled.List
     Text(text,fontSize=32.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1).sp)
 }
 @Composable fun Tool(icon:ImageVector,label:String,click:()->Unit){
-    IconButton(click){Icon(icon,label,tint=MaterialTheme.colorScheme.primary)}
+    IconButton(click, modifier = Modifier.semantics { contentDescription = label }) {
+        Icon(icon, null, tint=MaterialTheme.colorScheme.primary)
+    }
 }
 fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(t))
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun LibraryScreen(vm:Library,notes:List<Note>,title:String,tab:Int,grid:Boolean,toggle:()->Unit){
+@Composable fun LibraryScreen(vm:Library,notes:List<Note>,title:String,tab:Int,grid:Boolean,
+                              setup: @Composable () -> Unit, toggle:()->Unit){
     val query by vm.query.collectAsState()
     var filter by rememberSaveable(tab){mutableIntStateOf(0)}
     var folder by rememberSaveable(tab){mutableStateOf("")}
@@ -113,6 +116,7 @@ fun stamp(t:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHO
             }
         }
         if(media){ MediaLibrary(notes.filter{it.status!=2}){vm.open(it)};return@Column }
+        setup()
         Spacer(Modifier.height(12.dp))
         TextField(query,{vm.query.value=it;selected=emptySet()},Modifier.fillMaxWidth(),singleLine=true,
             leadingIcon={Icon(Icons.Default.Search,null)},placeholder={Text(tr("Поиск по заметкам","Search notes"))},

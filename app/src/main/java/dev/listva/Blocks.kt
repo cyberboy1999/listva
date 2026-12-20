@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -91,15 +94,23 @@ internal class BlockLayout(
             var value by remember { mutableStateOf(TextFieldValue(text,TextRange(text.length))) }
             val field=value.copy(text=text)
             val requester=remember { FocusRequester() }
+            val lines = remember(text) { text.lines() }
+            val hasChecklist = remember(lines) { lines.any { checklistLine.matches(it) } }
+            var editText by remember { mutableStateOf(false) }
+            val showChecklist = hasChecklist && !editText
             var menu by remember { mutableStateOf(false) }
             var remove by remember { mutableStateOf(false) }
-            if(focus==i && enabled) LaunchedEffect(i) {
+            if(focus==i && enabled && !showChecklist) LaunchedEffect(i) {
                 requester.requestFocus()
                 request(null)
             }
             Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surface) {
                 Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.Top) {
-                    BasicTextField(field,{
+                    if (showChecklist) {
+                        Column(Modifier.weight(1f)) {
+                            ChecklistBody(lines, { replace(i, it) }, enabled)
+                        }
+                    } else BasicTextField(field,{
                         value=it
                         if(text!=it.text) replace(i,it.text)
                     },Modifier.weight(1f).focusRequester(requester).heightIn(min=50.dp).padding(vertical=13.dp),
@@ -113,13 +124,24 @@ internal class BlockLayout(
                             }
                         })
                     Box {
-                        IconButton({menu=true},enabled=enabled) { Text("•••") }
+                        val actions = tr("Действия с текстовым блоком ${i + 1}", "Text block ${i + 1} actions")
+                        IconButton(
+                            onClick = { menu = true },
+                            modifier = Modifier.semantics { contentDescription = actions },
+                            enabled = enabled
+                        ) {
+                            Text("•••", Modifier.clearAndSetSemantics {})
+                        }
                         DropdownMenu(menu,{menu=false}) {
                             @Composable fun action(label:String,run:()->Unit) {
                                 DropdownMenuItem({ Text(label) },{menu=false;run()})
                             }
                             action(tr("Текст после","Text after")){insert(i+1)}
-                            if(field.selection.min in 1 until text.length) {
+                            if (hasChecklist) action(
+                                if (showChecklist) tr("Редактировать текст", "Edit text")
+                                else tr("Показать чек-лист", "Show checklist")
+                            ) { editText = !editText }
+                            if(!showChecklist && field.selection.min in 1 until text.length) {
                                 action(tr("Разделить у курсора","Split at cursor")){
                                     val offset=field.selection.min
                                     replace(i,text.take(offset)+BREAK+text.drop(offset))

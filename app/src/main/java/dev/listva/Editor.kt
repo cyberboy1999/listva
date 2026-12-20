@@ -26,14 +26,18 @@ import java.text.DateFormat
 import java.util.Date
 import android.content.Intent
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import java.util.UUID
 
 private val markup=Regex("""(\*\*|__|~~|\*)(.+?)\1""")
+internal val checklistLine = Regex("""^([ \t]*)- \[([ x])] (.*)$""")
 private val rich=VisualTransformation { value->
     val styled=buildAnnotatedString {
         append(value)
@@ -70,8 +74,13 @@ private fun EditorSymbol(
 @Composable fun Editor(vm:Library,n:Note){
     val ctx=LocalContext.current
     var blocks by rememberSaveable{mutableStateOf(hasInlineMedia(n.media))}
+    var editingSource by rememberSaveable { mutableStateOf(false) }
+    val lines = remember(n.body) { n.body.lines() }
+    val hasChecklist = remember(lines) { lines.any { checklistLine.matches(it) } }
     var menu by remember{mutableStateOf(false)}
     var history by remember{mutableStateOf(false)}
+    var formatting by remember { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(false) }
     var value by remember{mutableStateOf(TextFieldValue(n.body,TextRange(n.body.length)))}
     val field=value.copy(text=n.body)
     fun write(next:TextFieldValue){value=next;if(next.text!=n.body)vm.edit(n.copy(body=next.text))}
@@ -121,21 +130,33 @@ private fun EditorSymbol(
                 cursorBrush=SolidColor(colors.primary),decorationBox={inner->
                     Box{if(n.title.isEmpty())Text(titleLabel,style=titleStyle,color=colors.onSurface.copy(.45f));inner()}
                 })
-            if(blocks) BlockEditor(n,vm::edit) else {
-            Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
-                listOf(
-                    Triple("☑","- [ ] ",tr("Добавить пункт чек-листа","Add checklist item")),
-                    Triple("H","# ",tr("Заголовок раздела","Section heading")),
-                    Triple("B","**",tr("Полужирный","Bold")),
-                    Triple("I","*",tr("Курсив","Italic")),
-                    Triple("U","__",tr("Подчёркнутый","Underline")),
-                    Triple("S","~~",tr("Зачёркнутый","Strikethrough")),
-                    Triple("•","• ",tr("Маркированный список","Bulleted list")),
-                    Triple("1.","1. ",tr("Нумерованный список","Numbered list")),
-                    Triple("→","    ",tr("Отступ","Indent"))
-                ).forEachIndexed{i,(symbol,markup,label)->
-                    EditorSymbol(symbol,label,Modifier.width(46.dp),contentPadding=PaddingValues(0.dp)){
-                        if(i in 2..5)insert(markup,markup) else insert((if(i!=8 && field.selection.min>0 && n.body[field.selection.min-1]!='\n')"\n" else "")+markup)
+            if(blocks) BlockEditor(n,vm::edit) else if (hasChecklist && !editingSource) {
+                ChecklistBody(lines, { vm.edit(n.copy(body = it)) })
+                TextButton({ editingSource = true }) { Text(tr("Редактировать текст", "Edit text")) }
+            } else {
+            if (editingSource) {
+                TextButton({ editingSource = false }) { Text(tr("Показать чек-лист", "Show checklist")) }
+            }
+            Box {
+                TextButton({ formatting = true }) { Text(tr("Формат текста", "Text formatting")) }
+                DropdownMenu(formatting, { formatting = false }) {
+                    listOf(
+                        Triple("☑","- [ ] ",tr("Добавить пункт чек-листа","Add checklist item")),
+                        Triple("H","# ",tr("Заголовок раздела","Section heading")),
+                        Triple("B","**",tr("Полужирный","Bold")),
+                        Triple("I","*",tr("Курсив","Italic")),
+                        Triple("U","__",tr("Подчёркнутый","Underline")),
+                        Triple("S","~~",tr("Зачёркнутый","Strikethrough")),
+                        Triple("•","• ",tr("Маркированный список","Bulleted list")),
+                        Triple("1.","1. ",tr("Нумерованный список","Numbered list")),
+                        Triple("→","    ",tr("Отступ","Indent"))
+                    ).forEachIndexed{i,(symbol,markup,label)->
+                        DropdownMenuItem(text = { Text(label) }, leadingIcon = {
+                            Text(symbol, Modifier.clearAndSetSemantics {})
+                        }, onClick = {
+                            formatting = false
+                            if(i in 2..5)insert(markup,markup) else insert((if(i!=8 && field.selection.min>0 && n.body[field.selection.min-1]!='\n')"\n" else "")+markup)
+                        })
                     }
                 }
             }
@@ -146,35 +167,24 @@ private fun EditorSymbol(
                 cursorBrush=SolidColor(colors.primary),visualTransformation=rich,
                 decorationBox={inner->Box{if(n.body.isEmpty())Text(noteLabel,color=colors.onSurface.copy(.55f));inner()}})
             }
-            val lines=remember(n.body){n.body.lines()}
-            lines.forEachIndexed{i,line->
-                if(line.trimStart().startsWith("- [ ] ")||line.trimStart().startsWith("- [x] ")){
-                    val pos=line.indexOf('[')+1
-                    val item=line.substring(pos+3)
-                    val itemLabel=item.ifBlank{tr("Пункт чек-листа","Checklist item")}
-                    Row(Modifier.padding(start=(pos-3).coerceIn(0,20).times(4).dp),verticalAlignment=Alignment.CenterVertically){
-                        Checkbox(line[pos]=='x',{checked->
-                            val list=lines.toMutableList()
-                            list[i]=line.replaceRange(pos,pos+1,if(checked)"x" else " ")
-                            vm.edit(n.copy(body=list.joinToString("\n")))
-                        },Modifier.semantics{contentDescription=itemLabel})
-                        Text(item,Modifier.clearAndSetSemantics {},textDecoration=if(line[pos]=='x')TextDecoration.LineThrough else null)
-                    }
-                }
-            }
             Regex("https?://[^\\s]+").findAll(n.body).take(20).forEach{m->
                 TextButton({runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,m.value.toUri()))}}){Text(m.value,maxLines=2)}
             }
             HorizontalDivider()
             AlarmPanel(n,vm::edit)
             if(!blocks) AttachmentPanel(n.media,null,{vm.quick.also{vm.quick=""}}){media->vm.draft?.takeIf{it.id==n.id}?.let{vm.edit(it.copy(media=media))}}
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                OutlinedTextField(n.folder,{vm.edit(n.copy(folder=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Папка","Folder"))})
-                OutlinedTextField(n.tags,{vm.edit(n.copy(tags=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Теги","Tags"))})
+            TextButton({ details = !details }) {
+                Text(if (details) tr("Скрыть свойства", "Hide properties") else tr("Свойства заметки", "Note properties"))
             }
-            Choices(listOf(tr("Без цвета","None"),tr("Мёд","Honey"),tr("Мята","Mint"),tr("Небо","Sky"),tr("Роза","Rose")),n.color){vm.edit(n.copy(color=it))}
-            ExportPanel(listOf(n))
-            Text(stamp(n.modified),style=MaterialTheme.typography.labelSmall)
+            if (details) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedTextField(n.folder,{vm.edit(n.copy(folder=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Папка","Folder"))})
+                    OutlinedTextField(n.tags,{vm.edit(n.copy(tags=it))},Modifier.weight(1f),singleLine=true,label={Text(tr("Теги","Tags"))})
+                }
+                Choices(listOf(tr("Без цвета","None"),tr("Мёд","Honey"),tr("Мята","Mint"),tr("Небо","Sky"),tr("Роза","Rose")),n.color){vm.edit(n.copy(color=it))}
+                ExportPanel(listOf(n))
+                Text(stamp(n.modified),style=MaterialTheme.typography.labelSmall)
+            }
             Spacer(Modifier.height(40.dp))
         }
     }
@@ -187,4 +197,60 @@ private fun EditorSymbol(
             }}
         }
     },confirmButton={TextButton({history=false}){Text(tr("Закрыть","Close"))}})
+}
+
+@Composable
+internal fun ChecklistBody(lines: List<String>, onChange: (String) -> Unit, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface, fontSize = 18.sp)
+    var focusLine by remember { mutableStateOf<Int?>(null) }
+    lines.forEachIndexed { index, line ->
+        val item = checklistLine.matchEntire(line)
+        if (item == null) {
+            Text(rich.filter(AnnotatedString(line)).text, style = style)
+        } else {
+            val (indent, mark, label) = item.destructured
+            val checked = mark == "x"
+            val name = tr("Пункт чек-листа", "Checklist item")
+            val textLabel = tr("Текст пункта", "Item text")
+            val requester = remember { FocusRequester() }
+            fun replace(value: String) {
+                onChange(lines.toMutableList().apply { this[index] = value }.joinToString("\n"))
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = (indent.length.coerceAtMost(20) * 4).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked,
+                    { replace("$indent- [${if (it) "x" else " "}] $label") },
+                    Modifier.semantics { contentDescription = label.ifBlank { name } },
+                    enabled = enabled
+                )
+                BasicTextField(
+                    label,
+                    { replace("$indent- [$mark] ${it.lines().joinToString(" ")}") },
+                    Modifier.weight(1f).focusRequester(requester).semantics { contentDescription = textLabel },
+                    enabled = enabled,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    textStyle = style.copy(textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None),
+                    cursorBrush = SolidColor(colors.primary),
+                    decorationBox = { inner ->
+                        Box {
+                            if (label.isEmpty()) Text(name, style = style, color = colors.onSurface.copy(.55f))
+                            inner()
+                        }
+                    }
+                )
+            }
+            if (focusLine == index) LaunchedEffect(index) {
+                requester.requestFocus()
+                focusLine = null
+            }
+        }
+    }
+    TextButton({
+        focusLine = if (lines.last().isEmpty()) lines.lastIndex else lines.size
+        onChange((if (lines.last().isEmpty()) lines.dropLast(1) else lines).plus("- [ ] ").joinToString("\n"))
+    }, enabled = enabled) { Text(tr("Добавить пункт", "Add item")) }
 }

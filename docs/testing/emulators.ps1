@@ -9,6 +9,24 @@ $sdk = "$HOME/AppData/Local/Android/Sdk"
 $env:ANDROID_HOME=$sdk
 $adb = "$sdk/platform-tools/adb.exe"
 New-Item -ItemType Directory -Force $Output | Out-Null
+
+function Close-EmulatorStartupAnr($serial, $outputFile) {
+    $treePath = '/data/local/tmp/listva-avd-startup.xml'
+    try {
+        & $adb -s $serial shell uiautomator dump $treePath | Out-Null
+        [xml]$tree = (& $adb -s $serial shell cat $treePath) -join "`n"
+        $close = $tree.SelectSingleNode('//node[@package="android" and (@resource-id="android:id/aerr_close" or @text="Close app")]')
+        if (!$close -or $close.bounds -notmatch '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') { return $false }
+        & $adb -s $serial exec-out screencap -p > $outputFile
+        $x = [int](([int]$Matches[1] + [int]$Matches[3]) / 2)
+        $y = [int](([int]$Matches[2] + [int]$Matches[4]) / 2)
+        & $adb -s $serial shell input tap $x $y
+        return $LASTEXITCODE -eq 0
+    } finally {
+        & $adb -s $serial shell rm -f $treePath
+    }
+}
+
 $failedLevels = @()
 foreach($api in $Levels){
     $name = "Listva_API_$api"
@@ -22,7 +40,7 @@ foreach($api in $Levels){
         if($LASTEXITCODE){throw "AVD $api"}
     }
     if((& $adb devices) -match "^$serial\s"){throw "Port $port already occupied"}
-    Start-Process -WindowStyle Hidden -FilePath "$sdk/emulator/emulator.exe" -ArgumentList "-avd $name $readOnly -no-window -no-audio -no-snapshot -port $port -memory 2048 -cores 3 -gpu auto" -RedirectStandardOutput "$Output/emu$api.log" -RedirectStandardError "$Output/emu$api-error.log"
+    Start-Process -WindowStyle Hidden -FilePath "$sdk/emulator/emulator.exe" -ArgumentList "-avd $name $readOnly -no-window -no-audio -no-snapshot -port $port -memory 4096 -cores 3 -gpu auto" -RedirectStandardOutput "$Output/emu$api.log" -RedirectStandardError "$Output/emu$api-error.log"
     try {
         for($i=0;$i -lt 100;$i++){
             Start-Sleep 3
@@ -42,11 +60,30 @@ foreach($api in $Levels){
         & $adb -s $serial install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
         if($LASTEXITCODE){throw "Instrumentation install failed on API $api"}
         & $adb -s $serial shell am start -W -n dev.listva.debug/dev.listva.MainActivity
-        Start-Sleep 4
-        & $adb -s $serial shell am instrument -w dev.listva.debug.test/androidx.test.runner.AndroidJUnitRunner > "$Output/tests$api.log"
+        $focus = $null
+        $startupRecovery = $false
+        for ($i = 0; $i -lt 10; $i++) {
+            Start-Sleep 2
+            $focus = & $adb -s $serial shell dumpsys window | Select-String 'mCurrentFocus'
+            if ($focus -match 'u0 dev\.listva\.debug/dev\.listva\.MainActivity') { break }
+            if ($FreshAppData -and !$startupRecovery -and
+                $focus -match 'Application Not Responding: (com\.android\.systemui|com\.google\.android\.apps\.nexuslauncher)\}') {
+                $startupRecovery = $true
+                if (Close-EmulatorStartupAnr $serial "$Output/start-anr$api.png") {
+                    & $adb -s $serial shell am start -W -n dev.listva.debug/dev.listva.MainActivity
+                }
+            }
+        }
+        $focus | Out-File "$Output/start-focus$api.log"
+        if (!($focus -match 'u0 dev\.listva\.debug/dev\.listva\.MainActivity')) {
+            throw "Listva is not the active window on API $api"
+        }
+        & $adb -s $serial shell am instrument -w dev.listva.debug.test/androidx.test.runner.AndroidJUnitRunner 2>&1 |
+            Tee-Object -FilePath "$Output/tests$api.log" | Out-Null
         & $adb -s $serial logcat -d -s ListvaTest:I > "$Output/bench$api.log"
         Get-Content "$Output/tests$api.log" -Tail 6
         & $adb -s $serial logcat -d -s TestRunner:I AndroidRuntime:E > "$Output/runner$api.log"
+        & $adb -s $serial logcat -b events -d -s am_anr am_crash > "$Output/events$api.log"
         if (Select-String -Quiet -Path "$Output/tests$api.log" -Pattern "^OK \("){
             $screens = "$Output/screens$api"
             New-Item -ItemType Directory -Force $screens | Out-Null
@@ -54,7 +91,15 @@ foreach($api in $Levels){
             if($LASTEXITCODE -eq 0){tar -xf "$Output/shots$api.tar" -C $screens}
         } else {
             $failedLevels += $api
+            & $adb -s $serial shell dumpsys window | Select-String 'mCurrentFocus|mFocusedApp' > "$Output/focus$api.log"
+            if ($FreshAppData) {
+                & $adb -s $serial exec-out screencap -p > "$Output/failure$api.png"
+            }
         }
+    } catch {
+        $failedLevels += $api
+        $_ | Out-String | Out-File "$Output/start-error$api.log"
+        & $adb -s $serial logcat -b events -d -s am_anr am_crash > "$Output/events$api.log"
     } finally {
         & $adb -s $serial emu kill
     }

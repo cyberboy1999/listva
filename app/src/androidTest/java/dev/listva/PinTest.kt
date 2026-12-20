@@ -9,14 +9,17 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.*
 import org.junit.Rule as JunitRule
 import org.junit.Test
 import java.security.KeyStore
 import java.security.SecureRandom
 
+@OptIn(ExperimentalTestApi::class)
 class PinTest {
-    @get:JunitRule val ui = createAndroidComposeRule<MainActivity>()
+    // Queue recomposition after PIN I/O so the test clock applies dialog changes on the UI thread.
+    @get:JunitRule val ui = createAndroidComposeRule<MainActivity>(effectContext = StandardTestDispatcher())
     private fun text(ru: String, en: String) = ui.onNodeWithText(tr(ru, en))
 
     private fun awaitLabel(ru: String, en: String, exists: Boolean = true) {
